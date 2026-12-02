@@ -422,6 +422,10 @@ final class ReaderViewController: NSViewController {
     }
 
     deinit {
+        let coordinator = speechCoordinator
+        Task { @MainActor in
+            coordinator.stop()
+        }
         searchDebounceTimer?.invalidate()
         structuralSettingsDebounceTimer?.invalidate()
         positionSaveTimer?.invalidate()

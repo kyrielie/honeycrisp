@@ -155,6 +155,7 @@ final class PaginationEngine: NSObject {
     /// Marks the engine not ready until the next `applyLayout`. Called before a chapter hand-off load so a key
     /// press during the load cannot drive the old document into a second chapter request.
     func invalidate() {
+        layoutGeneration += 1
         isReady = false
     }
 
@@ -169,26 +170,29 @@ final class PaginationEngine: NSObject {
     /// scrolling itself — by the time didFinish fires and this runs, restore has
     /// already happened.
     func applyLayout(restorePosition: RestorePosition) {
-        applyLayout(restorePosition: restorePosition, attempt: 0)
+        layoutGeneration += 1
+        applyLayout(restorePosition: restorePosition, attempt: 0, generation: layoutGeneration)
     }
 
     /// Flag mode runs the pager's setup on the window `load` event, which can come after `didFinish`; while the
     /// script reports `ready: false` the read-back is retried (every 0.1 s, at most `maxLayoutRetries` times).
     private static let maxLayoutRetries = 30
+    private var layoutGeneration = 0
 
-    private func applyLayout(restorePosition: RestorePosition, attempt: Int) {
-        guard webView != nil else { return }
+    private func applyLayout(restorePosition: RestorePosition, attempt: Int, generation: Int) {
+        guard webView != nil, layoutGeneration == generation else { return }
         isReady = false
 
         run("window.qlPaginationMetrics();") { [weak self] result, error in
-            guard let self else { return }
+            guard let self, self.layoutGeneration == generation else { return }
             if error == nil, let str = result as? String,
                 let data = str.data(using: .utf8),
                 let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                 (json["ready"] as? Bool) == false, attempt < Self.maxLayoutRetries
             {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-                    self?.applyLayout(restorePosition: restorePosition, attempt: attempt + 1)
+                    guard let self, self.layoutGeneration == generation else { return }
+                    self.applyLayout(restorePosition: restorePosition, attempt: attempt + 1, generation: generation)
                 }
                 return
             }

@@ -241,6 +241,7 @@ final class FlowSurfaceTests: XCTestCase {
 
         let engine = PaginationEngine(webView: webView, contentWorld: .defaultClient)
         XCTAssertTrue(surface.didFinishNavigation(in: webView, paginationEngine: engine, colsPerScreen: .one))
+        XCTAssertNil(surface.schemeHandler.appResources[FlowSurface.pagedResourcePath])
 
         verifyPagedClientScripts(in: webView)
         _ = watcher

@@ -171,6 +171,7 @@ final class FlowSurface: FlowingSurface {
         colsPerScreen: ColsPerScreen
     ) -> Bool {
         guard presentationMode == .paginated else { return false }
+        schemeHandler.appResources.removeValue(forKey: Self.pagedResourcePath)
         paginationEngine?.setColsPerScreen(colsPerScreen)
         paginationEngine?.applyLayout(restorePosition: .start)
         return true

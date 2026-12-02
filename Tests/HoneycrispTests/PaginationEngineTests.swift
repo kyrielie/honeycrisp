@@ -36,4 +36,27 @@ final class PaginationEngineTests: XCTestCase {
         XCTAssertEqual(ColsPerScreen.two.label, "2 columns")
         XCTAssertEqual(ColsPerScreen.three.label, "3 columns")
     }
+
+    func testInvalidateSuppressesInFlightApplyLayoutCallbacks() {
+        let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 400, height: 600))
+        let engine = PaginationEngine(webView: webView, contentWorld: .defaultClient)
+
+        var spineLoaded = false
+        var positionChanged = false
+        engine.spineDidLoad = { _ in spineLoaded = true }
+        engine.positionDidChange = { _, _ in positionChanged = true }
+
+        engine.applyLayout(restorePosition: .start)
+        engine.invalidate()
+
+        let settled = expectation(description: "Run loop drains JS completion")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            settled.fulfill()
+        }
+        wait(for: [settled], timeout: 2.0)
+
+        XCTAssertFalse(engine.isReady)
+        XCTAssertFalse(spineLoaded)
+        XCTAssertFalse(positionChanged)
+    }
 }
