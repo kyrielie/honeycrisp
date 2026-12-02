@@ -1,20 +1,6 @@
 import Foundation
 import SwiftSoup
 
-/// Gate for the flow surface (roadmap M4a). Enabled by default unless explicitly disabled with
-/// `HONEYCRISP_FLOW=0` or `HONEYCRISP_LEGACY=1`.
-enum FlowSurfaceFlag {
-    static let environmentKey = "HONEYCRISP_FLOW"
-
-    static var isEnabled: Bool { isEnabled(environment: ProcessInfo.processInfo.environment) }
-
-    static func isEnabled(environment: [String: String]) -> Bool {
-        if environment["HONEYCRISP_LEGACY"] == "1" { return false }
-        if environment[environmentKey] == "0" { return false }
-        return true
-    }
-}
-
 /// Builds a unified multi-chapter flow document (FRAMEWORK C5, roadmap M4a).
 /// Concatenates rendered chapter bodies into `<section class="hc-chapter" id="hc-r{N}" data-resource="{N}">`,
 /// namespaces element IDs as `hc-r{N}-{id}`, rewrites in-book links (`href="#hc-r{target}-{id}"` or `href="#hc-r{target}"`),
@@ -219,9 +205,9 @@ enum FlowDocumentBuilder {
         <head>
             <meta charset=\"utf-8\">
             <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
-            <style id=\"honeycrisp-vars\">\(EPUBParser.readerVarsCSS(cosmetics))</style>
-            <style>\(EPUBParser.readerCSS)</style>
-            <style>\(EPUBParser.imageVisibilityCSS(hideImages: hideImages))</style>
+            <style id=\"honeycrisp-vars\">\(ReaderStyles.readerVarsCSS(cosmetics))</style>
+            <style>\(ReaderStyles.readerCSS)</style>
+            <style>\(ReaderStyles.imageVisibilityCSS(hideImages: hideImages))</style>
         </head>
         <body>
         <div id=\"content\">
@@ -283,10 +269,10 @@ enum FlowDocumentBuilder {
         <head>
             <meta charset=\"utf-8\">
             <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
-            <style id=\"honeycrisp-vars\">\(EPUBParser.readerVarsCSS(cosmetics))</style>
-            <style>\(EPUBParser.readerCSS)</style>
+            <style id=\"honeycrisp-vars\">\(ReaderStyles.readerVarsCSS(cosmetics))</style>
+            <style>\(ReaderStyles.readerCSS)</style>
             <style>\(columnCSS)</style>
-            <style>\(EPUBParser.imageVisibilityCSS(hideImages: hideImages))</style>
+            <style>\(ReaderStyles.imageVisibilityCSS(hideImages: hideImages))</style>
             <style>
             body { padding: 0 !important; }
             html { visibility: hidden; }

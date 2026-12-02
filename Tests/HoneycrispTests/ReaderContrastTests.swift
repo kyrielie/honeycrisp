@@ -85,7 +85,7 @@ final class ReaderContrastTests: XCTestCase {
 
     func testReaderVarsCSSEmitsTheFourHitVariables() {
         let hit = ReaderContrast.hitColors(background: "#ffffff", text: "#000000")
-        let css = EPUBParser.readerVarsCSS(makeCosmetics(hit))
+        let css = ReaderStyles.readerVarsCSS(makeCosmetics(hit))
 
         XCTAssertTrue(css.contains("--reader-hit-bg: #FFEE58;"))
         XCTAssertTrue(css.contains("--reader-hit-text: #000000;"))
@@ -94,9 +94,9 @@ final class ReaderContrastTests: XCTestCase {
     }
 
     func testHitVariablesFollowAThemeChangeInTheVarsBlock() {
-        let light = EPUBParser.readerVarsCSS(
+        let light = ReaderStyles.readerVarsCSS(
             makeCosmetics(ReaderContrast.hitColors(background: "#ffffff", text: "#000000")))
-        let dark = EPUBParser.readerVarsCSS(
+        let dark = ReaderStyles.readerVarsCSS(
             makeCosmetics(ReaderContrast.hitColors(background: "#1c1c1e", text: "#e8e0d4")))
 
         XCTAssertNotEqual(light, dark)
@@ -104,7 +104,7 @@ final class ReaderContrastTests: XCTestCase {
     }
 
     func testReaderCSSHitRulesUseVariablesAndNoFixedYellow() {
-        let css = EPUBParser.readerCSS
+        let css = ReaderStyles.readerCSS
 
         XCTAssertFalse(css.contains("FFEE58"))
         // background-color and color with !important so the universal rule cannot override them

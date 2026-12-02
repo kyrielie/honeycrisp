@@ -60,7 +60,7 @@ enum ChapterHostCSS {
     /// Variables for every setting, plus the optional rules that exist only while the setting is on.
     /// `EPUBParser.readerVarsCSS` stays the single definition of the variables.
     static func userBlock(_ cosmetics: ReaderCosmeticSettings) -> String {
-        var css = EPUBParser.readerVarsCSS(cosmetics)
+        var css = ReaderStyles.readerVarsCSS(cosmetics)
         if cosmetics.textAlignment != .book {
             css += "\np { text-align: var(--reader-text-align); }"
         }
@@ -110,7 +110,7 @@ struct ChapterHostPagedGeometry: Equatable {
     var maxWidth: CGFloat
 
     var columnCSS: String {
-        EPUBParser.paginatedColumnCSS(
+        ReaderStyles.paginatedColumnCSS(
             viewportWidth: viewportWidth, viewportHeight: viewportHeight, colsPerScreen: colsPerScreen,
             marginH: paddingH, marginV: paddingV, maxWidth: maxWidth)
     }

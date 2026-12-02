@@ -29,7 +29,7 @@ final class ChapterHostCSSTests: XCTestCase {
         XCTAssertTrue(block.contains(":root {"))
         XCTAssertTrue(block.contains("--reader-font-family: Georgia, serif;"))
         XCTAssertTrue(block.contains("--reader-bg: #ffffff;"))
-        XCTAssertEqual(block, EPUBParser.readerVarsCSS(.chapterHostFixture), "defaults add no optional rules")
+        XCTAssertEqual(block, ReaderStyles.readerVarsCSS(.chapterHostFixture), "defaults add no optional rules")
     }
 
     func testAlignmentRuleExistsOnlyWhenNotBookDefault() {

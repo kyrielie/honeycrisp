@@ -88,14 +88,14 @@ final class FlowSurface: FlowingSurface {
         if mode == .scroll {
             controller.addUserScript(
                 WKUserScript(
-                    source: EPUBParser.readerJS,
+                    source: ReaderScripts.readerJS,
                     injectionTime: .atDocumentEnd,
                     forMainFrameOnly: true,
                     in: .defaultClient
                 )
             )
         } else {
-            let paginatedBase = "window._qlPaginated = true;\n" + EPUBParser.readerJS + "\n" + PaginationJS.script
+            let paginatedBase = "window._qlPaginated = true;\n" + ReaderScripts.readerJS + "\n" + PaginationJS.script
             controller.addUserScript(
                 WKUserScript(
                     source: paginatedBase,

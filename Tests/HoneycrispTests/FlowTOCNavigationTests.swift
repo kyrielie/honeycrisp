@@ -61,7 +61,7 @@ final class FlowTOCNavigationTests: XCTestCase {
     }
 
     func testReaderJSHasFallbackFragmentSelectors() {
-        let js = EPUBParser.readerJS
+        let js = ReaderScripts.readerJS
         XCTAssertTrue(js.contains("window.navigateToFragment = function(id)"))
         XCTAssertTrue(js.contains("document.getElementById(id)"))
         XCTAssertTrue(js.contains("document.getElementsByName(id)"))

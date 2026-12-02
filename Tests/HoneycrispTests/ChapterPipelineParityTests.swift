@@ -170,7 +170,7 @@ final class ChapterPipelineParityTests: XCTestCase {
         let hiddenOffset = (textHidden.string as NSString).range(of: "MARKER").location
         XCTAssertEqual(unhiddenOffset, hiddenOffset)
 
-        let fullHTML = "<!doctype html><html><head><style>\(EPUBParser.readerCSS)</style></head><body>\(htmlHidden)</body></html>"
+        let fullHTML = "<!doctype html><html><head><style>\(ReaderStyles.readerCSS)</style></head><body>\(htmlHidden)</body></html>"
         try await loadHTML(fullHTML)
 
         let display = try await webView.evaluateJavaScript("""

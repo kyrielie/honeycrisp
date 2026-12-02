@@ -348,24 +348,6 @@ enum ReaderScripts {
       window._hcSpeech = null;
     };
 
-    window.honeycrispSpeechOffsetOnScreen = function(resource, offset) {
-      var root = hcSpeechRoot(resource);
-      if (!root) return false;
-      var loc = hcLocate(root, offset, false);
-      if (!loc) return false;
-      var range = document.createRange();
-      try {
-        range.setStart(loc.node, loc.local);
-        range.setEnd(loc.node, Math.min(loc.node.length, loc.local + 1));
-        var rects = range.getClientRects();
-        if (rects.length === 0) return false;
-        var r = rects[0];
-        return r.top >= 0 && r.bottom <= window.innerHeight;
-      } catch (e) {
-        return false;
-      }
-    };
-
     window.honeycrispSpeechStartOffset = function(resource, mode, x, y) {
       var root = hcSpeechRoot(resource);
       var base = hcSpeechBase(root);
@@ -457,26 +439,6 @@ enum ReaderScripts {
         offset: 0,
         source: 'start'
       });
-    };
-
-    window.honeycrispCurrentSpeechText = function(spineIndex) {
-      var section = document.getElementById('hc-r' + spineIndex) || document.getElementById('chapter-' + spineIndex);
-      if (!section) return '';
-      var selection = window.getSelection();
-      if (selection && !selection.isCollapsed && selection.toString().trim()) return selection.toString();
-      var x = Math.round(window.innerWidth / 2), y = Math.round(window.innerHeight / 3);
-      var range = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
-      var target = range && section.contains(range.startContainer) ? range.startContainer : null;
-      var offset = target ? range.startOffset : 0, started = !target, parts = [];
-      var walker = document.createTreeWalker(section, NodeFilter.SHOW_TEXT, null), node;
-      while ((node = walker.nextNode()) !== null) {
-        var match = (node === target);
-        if (!started && match) started = true;
-        var parent = node.parentElement;
-        if (parent && parent.closest('script, style, [hidden], [aria-hidden="true"]')) continue;
-        if (started) parts.push(node.textContent.slice(match ? offset : 0));
-      }
-      return parts.join(' ').replace(/\\s+/g, ' ').trim();
     };
 
     ['wheel', 'touchstart', 'keydown', 'mousedown'].forEach(function(type) {

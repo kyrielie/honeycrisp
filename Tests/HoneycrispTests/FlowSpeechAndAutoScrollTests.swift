@@ -6,35 +6,6 @@ import XCTest
 final class FlowSpeechAndAutoScrollTests: XCTestCase {
 
     @MainActor
-    func testSpeechScriptSkipsHiddenElementsAndExtractsVisibleText() async throws {
-        let webView = try await makeConfiguredFlowWebView(bodyHTML: """
-            <section class="hc-chapter" id="hc-r0" data-resource="0">
-              <h1>Chapter One</h1>
-              <p>Visible intro text.</p>
-              <div hidden><p>Hidden text that should not be read</p></div>
-              <div aria-hidden="true"><p>Aria hidden text</p></div>
-              <p>Visible concluding paragraph.</p>
-            </section>
-            <section class="hc-chapter" id="hc-r1" data-resource="1">
-              <h1>Chapter Two</h1>
-              <p>Second chapter text.</p>
-            </section>
-            """)
-
-        let ch0Speech = try await evalJS(webView, "window.honeycrispCurrentSpeechText(0);") as? String
-        let unwrappedCh0 = try XCTUnwrap(ch0Speech)
-        XCTAssertTrue(unwrappedCh0.contains("Chapter One"))
-        XCTAssertTrue(unwrappedCh0.contains("Visible intro text."))
-        XCTAssertTrue(unwrappedCh0.contains("Visible concluding paragraph."))
-        XCTAssertFalse(unwrappedCh0.contains("Hidden text"))
-        XCTAssertFalse(unwrappedCh0.contains("Aria hidden text"))
-
-        let ch1Speech = try await evalJS(webView, "window.honeycrispCurrentSpeechText(1);") as? String
-        let unwrappedCh1 = try XCTUnwrap(ch1Speech)
-        XCTAssertTrue(unwrappedCh1.contains("Second chapter text."))
-    }
-
-    @MainActor
     func testAutoScrollListenerClearsFrameOnInteraction() async throws {
         let webView = try await makeConfiguredFlowWebView(bodyHTML: """
             <section class="hc-chapter" id="hc-r0" data-resource="0">

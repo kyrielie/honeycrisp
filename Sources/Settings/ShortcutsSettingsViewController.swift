@@ -91,6 +91,10 @@ final class ShortcutsSettingsViewController: NSViewController, SettingsPaneSizin
         )
     }
 
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
     override func viewWillAppear() {
         super.viewWillAppear()
         reloadBindings()

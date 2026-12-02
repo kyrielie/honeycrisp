@@ -32,14 +32,6 @@ final class FlowSurfaceTests: XCTestCase {
         XCTAssertFalse(FlowSurface.allowsNavigation(to: nil))
     }
 
-    func testFlowSurfaceFlagEnvironmentControl() {
-        XCTAssertTrue(FlowSurfaceFlag.isEnabled(environment: [:]))
-        XCTAssertTrue(FlowSurfaceFlag.isEnabled(environment: ["HONEYCRISP_FLOW": "1"]))
-        XCTAssertFalse(FlowSurfaceFlag.isEnabled(environment: ["HONEYCRISP_FLOW": "0"]))
-        XCTAssertFalse(FlowSurfaceFlag.isEnabled(environment: ["HONEYCRISP_LEGACY": "1"]))
-        XCTAssertFalse(FlowSurfaceFlag.isEnabled(environment: ["HONEYCRISP_FLOW": "1", "HONEYCRISP_LEGACY": "1"]))
-    }
-
     func testContentSecurityPolicyBlocksRemoteImagesAndExternalScripts() {
         let csp = FlowSurface.defaultCSP
         XCTAssertTrue(csp.contains("img-src 'self' honeycrisp-epub: data:;"))

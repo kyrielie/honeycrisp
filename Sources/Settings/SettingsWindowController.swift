@@ -457,6 +457,10 @@ final class GeneralSettingsViewController: NSViewController, SettingsPaneSizing 
         )
     }
 
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
     private weak var readingModeCheckbox: NSButton?
     private weak var linkClicksCheckbox: NSButton?
     private weak var hideImagesCheckbox: NSButton?
@@ -2328,55 +2332,5 @@ final class HistorySettingsCellView: NSTableCellView {
         let dateStr = fmt.localizedString(for: entry.openedAt, relativeTo: Date())
         let pctStr = entry.readingProgressPercent > 0 ? "\(entry.readingProgressPercent)% read" : "Not started"
         detailLabel.stringValue = "\(dateStr) • \(pctStr)"
-    }
-}
-
-// MARK: - CustomFontStore
-// Retained for backwards-compatibility with persisted custom font names.
-// No longer populated via file import; NSFontPanel writes directly to SettingsManager.customFontName.
-
-struct CustomFont: Codable {
-    let id: UUID
-    let name: String  // PostScript name
-    let filename: String
-}
-
-final class CustomFontStore {
-    static let shared = CustomFontStore()
-    private init() { load() }
-
-    private(set) var fonts: [CustomFont] = []
-
-    var selectedFontID: UUID? {
-        get {
-            guard let str = UserDefaults.standard.string(forKey: "customSelectedFontID") else { return nil }
-            return UUID(uuidString: str)
-        }
-        set { UserDefaults.standard.set(newValue?.uuidString, forKey: "customSelectedFontID") }
-    }
-
-    private var storageDir: URL {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let dir = appSupport.appendingPathComponent("CustomFonts", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }
-
-    private func save() {
-        if let data = try? JSONEncoder().encode(fonts) {
-            UserDefaults.standard.set(data, forKey: "customFontsList")
-        }
-    }
-
-    private func load() {
-        guard let data = UserDefaults.standard.data(forKey: "customFontsList"),
-            let decoded = try? JSONDecoder().decode([CustomFont].self, from: data)
-        else { return }
-        fonts = decoded
-        // Re-register any previously imported font files with Core Text
-        for font in fonts {
-            let url = storageDir.appendingPathComponent(font.filename)
-            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
-        }
     }
 }
