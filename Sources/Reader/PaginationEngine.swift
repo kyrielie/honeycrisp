@@ -106,6 +106,7 @@ extension RestorePosition {
 
 // MARK: - PaginationEngine
 
+@MainActor
 final class PaginationEngine: NSObject {
 
     // MARK: Callbacks

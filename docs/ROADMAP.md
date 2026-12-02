@@ -40,26 +40,19 @@ over from earlier milestones and unchanged.
 
 ### 1.2 Known gaps today
 
-1. Speech highlight overlay boxes and search-hit marks CSS: fixed in `ReaderStyles.readerCSS` (`!important` on `background-color` and `color` for `mark.ql-hit`, `mark.ql-hit.ql-active`, `.hc-sp-s`, `.hc-sp-w`, and `max-width: none !important` on `#hc-speech-hl`), verified in `WKWebView` by `ReaderContrastTests.testComputedHitColorsSurviveUniversalRuleInWebKit`. Remaining follow-ons: scroll selection extent, follow-along for long/wrapped sentences, "Speak from Here" across chapter sections, and a word-callback section gate in `AVFoundationTTSEngine`.
-2. The M4a gate for the flow surface was never recorded here. `ReaderBaselineTests` now builds the flow document (it calls
-   `FlowDocumentBuilder.buildDocument`), but the tables in M3 are the old merged-document and host numbers, and no flow-surface
-   figure or large-book figure is recorded.
+1. Speech highlight overlay boxes and search-hit marks CSS: fixed in `ReaderStyles.readerCSS` (`!important` on `background-color` and `color` for `mark.ql-hit`, `mark.ql-hit.ql-active`, `.hc-sp-s`, `.hc-sp-w`, and `max-width: none !important` on `#hc-speech-hl`), verified in `WKWebView` by `ReaderContrastTests.testComputedHitColorsSurviveUniversalRuleInWebKit`. Cross-section "Speak from Here" (`point` mode), dynamic `hcReferenceY()`, and the `AVFoundationTTSEngine` active-utterance word-callback gate are fixed (`FlowSpeechAndAutoScrollTests`, `AVFoundationTTSEngineRangeTests`). Remaining follow-ons: scroll selection extent and follow-along tuning for long/wrapped sentences.
+2. M4a flow-surface baseline recorded (2026-12-01, `ReaderBaselineTests` on `FlowSurface` + `FlowDocumentBuilder.buildDocument`):
+   - 250 pages (13 chapters): `parsePackageMs=12.1`, `buildScrollHTMLMs=117.4` (run 3), `medianLoadAndLayoutMs=138.2`, `htmlMB=0.5`, `webContentFootprintMB=25.5`.
+   - 2,000 pages (100 chapters): `parsePackageMs=24.8`, `buildScrollHTMLMs=957.9` (median), `medianLoadAndLayoutMs=306.4`, `htmlMB=3.7`, `webContentFootprintMB=121.0` (120.5-123.2 MB).
+   - Large-book (owner's 307-chapter book) figure on `FlowSurface` is still unrecorded.
 3. Closed (Decision B1): `WebKitOffsetParityTests.testOffsetParityForEntitiesUnicodeWhitespaceAndSelfClosingAnchor` now roots its TreeWalker at `section[data-resource="0"]` and asserts per-section parity (accounting for the 1-character `<section>\n` wrapper newline), with the stale `XCTExpectFailure` removed.
-4. Dead code (Verified by grep): `FlowSurfaceFlag` and the `HONEYCRISP_FLOW` and `HONEYCRISP_LEGACY` variables are read only by a test,
-   because the legacy path was deleted in M5; the six forwarding members at the end of `EPUBParser` (`readerJS`, `readerCSS`,
-   `readerVarsCSS`, `monospaceStack`, `imageVisibilityCSS`, `paginatedColumnCSS`) only call `ReaderScripts` and `ReaderStyles`.
+4. Closed: `FlowSurfaceFlag` (`HONEYCRISP_FLOW`/`HONEYCRISP_LEGACY`), the six forwarding members at the end of `EPUBParser`, `CustomFontStore`, `ReaderViewController.jsStringLiteral`, and unused speech JS helpers (`honeycrispSpeechOffsetOnScreen`, `honeycrispCurrentSpeechText`) have been deleted.
 5. The three speech settings `speechHighlight`, `speechHighlightWord` and `speechFollow` (all default on) have no control in
    Settings; the Reading tab has voice, rate and auto-scroll only.
 6. No tests for `SearchBarViewController` or `ReaderViewController`; `KeyBinding`, `SettingsManager` (beyond themes/speech), and `PaginationEngine` bootstrap/gating now have unit coverage (`KeyBindingTests`, `SettingsManagerTests`, `PaginationEngineTests`), while live `PaginationEngine` navigation is covered through the surface tests.
 7. `ReaderViewController.swift` is ~2,840 lines and still holds speech, bookmark, history and flag-mode glue (FRAMEWORK section 2).
 8. The pre-migration `readerThemes` blob stays in `UserDefaults` as a rollback copy indefinitely (M2.1 non-blocking default).
-9. Compiler warnings (Xcode 26.3, Swift 5.9 language mode). The mechanical ones and the AppIcon `Contents.json` entry (`icon-mac-128x128.png`) are fixed. Still open: (a) `FlowSurface.applyCosmetics` warns that its `try await webView.evaluateJavaScript(...)`
-   calls throw and await nothing, which suggests they resolve to the fire-and-forget overload (Unverified: check which overload Xcode picks;
-   do not silence it by deleting the keywords); (b) Swift 6 isolation warnings: the `FlowSurface.init` default argument builds a main-actor
-   `EPUBResourceSchemeHandler` in a nonisolated context, and four `ReaderViewController` closures (structural-reload debounce timer,
-   `evaluateJavaScript` completions, resize path) read main-actor `surface` properties from `@Sendable` closures. A fix needs `@MainActor`
-   on `FlowSurface` (six test files construct it synchronously) or a hop that changes timing, and `MainActor.assumeIsolated` needs macOS 14
-   while the app deploys to 13.0.
+9. Compiler warnings (Xcode 26.3, Swift 5.9 language mode). The mechanical ones, the AppIcon `Contents.json` entry (`icon-mac-128x128.png`), and (a) `FlowSurface.applyCosmetics` (`callAsyncJavaScript` replacing the fire-and-forget `evaluateJavaScript` overload) are fixed. Still open: (b) Swift 6 isolation warnings in `ReaderViewController` closures (`structuralSettingsDebounceTimer`, `evaluateJavaScript` completions, resize path) reading main-actor `surface` properties from `@Sendable` closures. `PaginationEngine` and `FlowSurface` are `@MainActor`.
 
 Largest real book (owner-supplied; structure Verified by unpacking): 307 chapters, 26.0 MB of XHTML, 23.07M characters, 4.07M
 words, no images, no scripts. The owner reports that 2.2.1 opens and reads it, with slow style changes and janky fast scrolling,

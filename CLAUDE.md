@@ -66,11 +66,13 @@ Read `INDEX.md` first to locate code; it maps files, sections, and common tasks.
   offsets: bump `EPUBAnchor.currentLayout` and run the parity test (roadmap M6/M1).
 - Swift to JS bridge: handlers `progressHandler`, `positionHandler`, `pageAction`, `positionUpdate`,
   `pageInfoHandler` are registered in `ReaderViewController.loadView`; JS lives in
-  `EPUBParser.readerJS` and `PaginationJS`. A rename must change both sides.
+  `ReaderScripts.readerJS` and `PaginationJS`. A rename must change both sides.
 - EPUB content is untrusted. Never interpolate strings into JS directly; use
   `EPUBParser.javaScriptStringLiteral`. Values interpolated into CSS go through `ReaderCSSSanitizer`.
-  Script and resource URL restrictions are NOT enforced today (`allowsContentJavaScript` is `true`,
-  body scripts survive, URLs are rewritten by regex). Do not assume they exist in the default path. Flag mode (`HONEYCRISP_CHAPTER_HOST=1`, `ChapterHostSurface`) enforces them; roadmap M4a brings them to the default path.
+  `FlowSurface` enforces `allowsContentJavaScript = false`, `ChapterMarkup` strips active content via
+  SwiftSoup, and `EPUBResourceSchemeHandler` enforces path containment and strict CSP headers under
+  `honeycrisp-epub://`. Flag mode (`HONEYCRISP_CHAPTER_HOST=1`, `ChapterHostSurface`) also enforces
+  them.
 - `HistoryManager.record` must carry saved position and progress forward (regression-tested).
 - Settings has one implementation: `SettingsWindowController.shared`, opened from
   `AppDelegate.openSettingsAction`.

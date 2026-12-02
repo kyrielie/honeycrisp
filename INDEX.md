@@ -38,7 +38,7 @@ Target design: `docs/FRAMEWORK.md`. Plan and build status: `docs/ROADMAP.md` (se
 
 ### Reader (`Sources/Reader`)
 - `FlowingSurface.swift`: `protocol FlowingSurface` (L3 surface seam, FRAMEWORK C5) and `extension ChapterHostSurface: FlowingSurface`.
-- `FlowDocumentBuilder.swift`: `FlowSurfaceFlag` (unused outside its test; the legacy path it gated is deleted), `FlowDocumentBuilder` (multi-chapter flow document builder, `SectionContext`, element ID namespacing `hc-r{N}-{id}`, internal link rewriting, `wrapSections`).
+- `FlowDocumentBuilder.swift`: `FlowDocumentBuilder` (multi-chapter flow document builder, `SectionContext`, element ID namespacing `hc-r{N}-{id}`, internal link rewriting, `wrapSections`, `buildPagedDocument`).
 - `FlowSurface.swift`: `FlowSurface` (flowing reader surface served under `honeycrisp-epub://`, roadmap M4a default surface): `allowsContentJavaScript = false`, client-world user scripts and message handlers, strict CSP headers, in-book navigation link policy.
 - `ReaderCosmeticSettings.swift`: `ReaderCosmeticSettings` (pure snapshot of reader styling and contrast hit palette).
 - `ReaderStyles.swift`: `ReaderStyles` (`monospaceStack`, `readerVarsCSS`, `readerCSS`, `imageVisibilityCSS`, `paginatedColumnCSS`).
@@ -88,7 +88,7 @@ Target design: `docs/FRAMEWORK.md`. Plan and build status: `docs/ROADMAP.md` (se
 - `BookFormat.swift`: format detection enum (`BookFormat`), UTI mappings, file extension matching, and support predicates.
 - `DocumentImporter.swift`: unified importation entrypoint (`DocumentImporter`, `DocumentImporterError`) dispatching to EPUB, plain text, HTML, and Markdown importers.
 - `EPUBPackage.swift`: publication data types (`EPUBPackage`, `EPUBManifestItem`, `EPUBSpineItem`, `EPUBLandmark`, `BookSearchResult`, `EPUBParseError`).
-- `EPUBParser.swift` (337): pure Foundation and ZIPFoundation unzip, OPF/spine parsing, DRM detection, landmarks extraction, and `javaScriptStringLiteral` (AppKit-free, WebKit-free). Its last members (`readerJS`, `readerCSS`, `readerVarsCSS`, `monospaceStack`, `imageVisibilityCSS`, `paginatedColumnCSS`) only forward to `ReaderScripts` and `ReaderStyles`; call sites should move there (roadmap section 7, item 4).
+- `EPUBParser.swift` (303): pure Foundation and ZIPFoundation unzip, OPF/spine parsing, DRM detection, landmarks extraction, and `javaScriptStringLiteral` (AppKit-free, WebKit-free).
 - `HTMLDocumentImporter.swift`: ingests standalone HTML, strips active scripts/objects, splits into logical chapters via articles/headings, synthesizes EPUBPackage with NCX TOC.
 - `MarkdownImporter.swift`: parses CommonMark/GFM blocks, extracts YAML frontmatter and heading metadata, splits into chapters by headings, synthesizes EPUBPackage with NCX TOC.
 - `PlainTextImporter.swift`: decodes plain text with encoding fallbacks, extracts metadata/headings, detects scene breaks, synthesizes multi-chapter EPUBPackage with NCX TOC.
@@ -169,8 +169,7 @@ Target design: `docs/FRAMEWORK.md`. Plan and build status: `docs/ROADMAP.md` (se
 ### `Parsing/EPUBParser.swift`
 | Lines | Content |
 |---|---|
-| 1-294 | `EPUBParser`: `javaScriptStringLiteral`, `unpackEPUB`, `isDRMProtected(extractedRoot:)`, `parsePackage`, `searchResults`, `speechText`, `speechMap` (forwarders to `ChapterSearch`), `sanitizedLanguageTag`, `parseLandmarks` |
-| 295-340 | Forwarders to `ReaderStyles` and `ReaderScripts` (`imageVisibilityCSS`, `paginatedColumnCSS`, `readerJS`, `monospaceStack`, `readerVarsCSS`, `readerCSS`) |
+| 1-303 | `EPUBParser`: `javaScriptStringLiteral`, `unpackEPUB`, `isDRMProtected(extractedRoot:)`, `parsePackage`, `searchResults`, `speechText`, `speechMap` (forwarders to `ChapterSearch`), `sanitizedLanguageTag`, `parseLandmarks` |
 
 ### `Settings/SettingsManager.swift`
 | Lines | Content |
@@ -193,7 +192,6 @@ Target design: `docs/FRAMEWORK.md`. Plan and build status: `docs/ROADMAP.md` (se
 | 308-825 | `GeneralSettingsViewController`, `ReaderSettingsViewController` (the Reading tab: speech voice and rate, auto-scroll) |
 | 826-2169 | `AppearanceSettingsViewController`: control factories (l.1090), visibility (l.1539), actions (l.1599), theme add, edit, duplicate, delete (l.1776, Open Themes Folder at l.956); field and control identity helpers (l.2039); `ThemeBigSwatchButton` (l.2062) |
 | 2170-2333 | `HistorySettingsViewController`, table delegate, `HistorySettingsCellView` |
-| 2334-2382 | `CustomFontStore`, `CustomFont` |
 
 ## Runtime wiring
 
