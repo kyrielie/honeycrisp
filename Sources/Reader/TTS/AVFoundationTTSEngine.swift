@@ -236,7 +236,9 @@ extension AVFoundationTTSEngine: @preconcurrency AVSpeechSynthesizerDelegate {
         utterance: AVSpeechUtterance
     ) {
         guard
+            case .playing(let current) = engineState,
             let task = (utterance as? TaskUtterance)?.task,
+            current == task,
             let range = Self.stringRange(for: characterRange, in: task.text)
         else { return }
 

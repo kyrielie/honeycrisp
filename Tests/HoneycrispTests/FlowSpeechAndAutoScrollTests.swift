@@ -54,6 +54,35 @@ final class FlowSpeechAndAutoScrollTests: XCTestCase {
     }
 
     @MainActor
+    func testSpeechStartOffsetPointModeResolvesCrossSectionResource() async throws {
+        let webView = try await makeConfiguredFlowWebView(
+            bodyHTML: """
+            <section class="hc-chapter" id="hc-r0" data-resource="0">
+              <p>Chapter zero text.</p>
+            </section>
+            <section class="hc-chapter" id="hc-r1" data-resource="1">
+              <p id="target-p">Chapter one target.</p>
+            </section>
+            """
+        )
+
+        let jsonStr = try await evalJS(
+            webView,
+            """
+            (function() {
+              var p = document.getElementById('target-p');
+              var rect = p.getBoundingClientRect();
+              return window.honeycrispSpeechStartOffset(0, 'point', rect.left + 10, rect.top + rect.height / 2);
+            })();
+            """
+        ) as? String
+        let data = try XCTUnwrap(jsonStr?.data(using: .utf8))
+        let parsed = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(parsed["resource"] as? Int, 1)
+        XCTAssertEqual(parsed["source"] as? String, "point")
+    }
+
+    @MainActor
     private func evalJS(_ webView: WKWebView, _ script: String) async throws -> Any? {
         try await withCheckedThrowingContinuation { continuation in
             webView.evaluateJavaScript(script, in: nil, in: .defaultClient) { result in

@@ -312,7 +312,7 @@ enum ReaderScripts {
           var isTall = sRects.length > 1 && (sRects[sRects.length - 1].bottom - firstRect.top > window.innerHeight * 0.5);
           var anchor = (isTall && wRects.length > 0) ? wRects[0] : firstRect;
           if (anchor.top < window.innerHeight * 0.10 || anchor.top > window.innerHeight * 0.70 || anchor.bottom > window.innerHeight * 0.88) {
-            var targetY = window.scrollY + anchor.top - HONEYCRISP_POSITION_REFERENCE_Y;
+            var targetY = window.scrollY + anchor.top - hcReferenceY();
             var dist = Math.abs(window.scrollY - targetY);
             window.scrollTo({
               top: Math.max(0, targetY),
@@ -370,12 +370,14 @@ enum ReaderScripts {
       var root = hcSpeechRoot(resource);
       var base = hcSpeechBase(root);
 
-      function swiftOffset(targetNode, localOffset) {
-        var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+      function swiftOffset(targetNode, localOffset, targetRoot, targetBase) {
+        var walkRoot = targetRoot || root;
+        var walkBase = typeof targetBase === 'number' ? targetBase : base;
+        var walker = document.createTreeWalker(walkRoot, NodeFilter.SHOW_TEXT, null);
         var count = 0, node;
         while ((node = walker.nextNode()) !== null) {
           if (node === targetNode) {
-            return Math.max(0, count + localOffset - base);
+            return Math.max(0, count + localOffset - walkBase);
           }
           count += node.length;
         }
@@ -402,21 +404,32 @@ enum ReaderScripts {
         if (selSec && selSec.hasAttribute('data-resource')) {
           selRes = parseInt(selSec.getAttribute('data-resource'), 10);
         }
+        var selRoot = selSec || root;
         return JSON.stringify({
           resource: selRes,
-          offset: swiftOffset(sNode, sOffset),
+          offset: swiftOffset(sNode, sOffset, selRoot, hcSpeechBase(selRoot)),
           source: 'selection'
         });
       }
 
       if (mode === 'point' && typeof x === 'number' && typeof y === 'number') {
         var pRange = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
-        if (pRange && root.contains(pRange.startContainer)) {
-          return JSON.stringify({
-            resource: resource,
-            offset: swiftOffset(pRange.startContainer, pRange.startOffset),
-            source: 'point'
-          });
+        if (pRange) {
+          var pNode = pRange.startContainer;
+          var pElem = pNode.nodeType === Node.ELEMENT_NODE ? pNode : pNode.parentElement;
+          var pSec = pElem ? pElem.closest('.hc-chapter') : null;
+          var pRoot = pSec || root;
+          if (pRoot.contains(pNode)) {
+            var pRes = resource;
+            if (pSec && pSec.hasAttribute('data-resource')) {
+              pRes = parseInt(pSec.getAttribute('data-resource'), 10);
+            }
+            return JSON.stringify({
+              resource: pRes,
+              offset: swiftOffset(pNode, pRange.startOffset, pRoot, hcSpeechBase(pRoot)),
+              source: 'point'
+            });
+          }
         }
       }
 
@@ -506,11 +519,13 @@ enum ReaderScripts {
     // exact same TreeWalker construction, so they can't drift out of sync with
     // each other -- one contract, read on one side and written on the other.
 
-    var HONEYCRISP_POSITION_REFERENCE_Y = Math.round(window.innerHeight / 3);
+    function hcReferenceY() {
+      return Math.round(window.innerHeight / 3);
+    }
 
     window.honeycrispCurrentCharacterOffset = function() {
       var x = Math.round(window.innerWidth / 2);
-      var y = HONEYCRISP_POSITION_REFERENCE_Y;
+      var y = hcReferenceY();
       var range = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
       if (!range || !range.startContainer || range.startContainer.nodeType !== Node.TEXT_NODE) {
         return Math.round((window.scrollY / Math.max(1, document.documentElement.scrollHeight)) * 1e6);
@@ -536,7 +551,7 @@ enum ReaderScripts {
         return pos ? pos.offset : 0;
       }
       var x = Math.round(window.innerWidth / 2);
-      var y = HONEYCRISP_POSITION_REFERENCE_Y;
+      var y = hcReferenceY();
       var range = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
       var target = range && range.startContainer && section.contains(range.startContainer) ? range.startContainer : null;
       var localOffset = target ? range.startOffset : 0;
@@ -551,7 +566,7 @@ enum ReaderScripts {
 
     window.honeycrispCurrentPosition = function() {
       var sections = document.querySelectorAll('.hc-chapter, .ql-chapter');
-      var x = Math.round(window.innerWidth / 2), y = HONEYCRISP_POSITION_REFERENCE_Y;
+      var x = Math.round(window.innerWidth / 2), y = hcReferenceY();
       var range = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
       var target = (range && range.startContainer && range.startContainer.nodeType === Node.TEXT_NODE) ? range.startContainer : null;
       var localOffset = target ? range.startOffset : 0;
@@ -725,7 +740,7 @@ enum ReaderScripts {
           range.setStart(node, Math.max(0, Math.min(node.length, targetOffset - count)));
           range.setEnd(range.startContainer, range.startOffset);
           var rect = range.getBoundingClientRect();
-          window.scrollTo(0, Math.max(0, window.scrollY + rect.top - HONEYCRISP_POSITION_REFERENCE_Y));
+          window.scrollTo(0, Math.max(0, window.scrollY + rect.top - hcReferenceY()));
           return;
         }
         count += node.length;
@@ -735,7 +750,7 @@ enum ReaderScripts {
         end.selectNodeContents(lastNode);
         end.collapse(false);
         var rect = end.getBoundingClientRect();
-        window.scrollTo(0, Math.max(0, window.scrollY + rect.top - HONEYCRISP_POSITION_REFERENCE_Y));
+        window.scrollTo(0, Math.max(0, window.scrollY + rect.top - hcReferenceY()));
       }
     };
 
@@ -772,7 +787,7 @@ enum ReaderScripts {
 
       if (targetOffset <= 0) {
         var rect = section.getBoundingClientRect();
-        window.scrollTo(0, Math.max(0, window.scrollY + rect.top - HONEYCRISP_POSITION_REFERENCE_Y));
+        window.scrollTo(0, Math.max(0, window.scrollY + rect.top - hcReferenceY()));
         return;
       }
 
@@ -791,7 +806,7 @@ enum ReaderScripts {
         scrollNodeIntoPosition(lastNode, lastNode.length);
       } else {
         var rect = section.getBoundingClientRect();
-        window.scrollTo(0, Math.max(0, window.scrollY + rect.top - HONEYCRISP_POSITION_REFERENCE_Y));
+        window.scrollTo(0, Math.max(0, window.scrollY + rect.top - hcReferenceY()));
       }
 
       function scrollNodeIntoPosition(node, localOffset) {
@@ -804,7 +819,7 @@ enum ReaderScripts {
           var parent = node.parentElement;
           if (parent) rect = parent.getBoundingClientRect();
         }
-        var targetY = window.scrollY + rect.top - HONEYCRISP_POSITION_REFERENCE_Y;
+        var targetY = window.scrollY + rect.top - hcReferenceY();
         window.scrollTo(0, Math.max(0, targetY));
       }
     };
@@ -830,7 +845,7 @@ enum ReaderScripts {
         range.setStart(node, localOffset);
         range.setEnd(node, localOffset);
         var rect = range.getBoundingClientRect();
-        var targetY = window.scrollY + rect.top - HONEYCRISP_POSITION_REFERENCE_Y;
+        var targetY = window.scrollY + rect.top - hcReferenceY();
         window.scrollTo(0, Math.max(0, targetY));
       }
     };

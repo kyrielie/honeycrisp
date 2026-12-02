@@ -5,11 +5,36 @@
 //  Created on 2026-10-28.
 //
 
+import AVFoundation
 import Foundation
 @testable import Honeycrisp
 import XCTest
 
 final class AVFoundationTTSEngineRangeTests: XCTestCase {
+    @MainActor
+    func testStaleUtteranceWordCallbackIsSuppressedWhenNotPlaying() {
+        final class SpyDelegate: TTSEngineDelegate {
+            var wordCallbackCount = 0
+            func ttsEngineDidStartUtterance(_ engine: TTSEngine) {}
+            func ttsEngineDidFinishUtterance(_ engine: TTSEngine) {}
+            func ttsEngine(_ engine: TTSEngine, willSpeakWordRange range: Range<String.Index>, in text: String) {
+                wordCallbackCount += 1
+            }
+        }
+
+        let engine = AVFoundationTTSEngine()
+        let spy = SpyDelegate()
+        engine.delegate = spy
+
+        let staleUtterance = AVSpeechUtterance(string: "Hello world")
+        engine.speechSynthesizer(
+            AVSpeechSynthesizer(),
+            willSpeakRangeOfSpeechString: NSRange(location: 0, length: 5),
+            utterance: staleUtterance
+        )
+
+        XCTAssertEqual(spy.wordCallbackCount, 0)
+    }
     func testRangeNearEndOfEmojiTextIsAccepted() {
         // "Hi \u{1F600} there" has 10 Characters but 11 UTF-16 code units (emoji is 2 units).
         // "there" is at location 6, length 5.
