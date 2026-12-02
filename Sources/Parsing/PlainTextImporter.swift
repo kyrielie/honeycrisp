@@ -187,11 +187,7 @@ struct PlainTextImporter {
     }
 
     private static func escapeHTML(_ string: String) -> String {
-        string
-            .replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-            .replacingOccurrences(of: "\"", with: "&quot;")
+        DocumentImporter.escapeHTML(string)
     }
 
     private static func writePackage(

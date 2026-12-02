@@ -306,11 +306,7 @@ struct MarkdownImporter {
     }
 
     private static func escapeHTML(_ string: String) -> String {
-        string
-            .replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-            .replacingOccurrences(of: "\"", with: "&quot;")
+        DocumentImporter.escapeHTML(string)
     }
 
     private static func writePackage(
@@ -334,10 +330,10 @@ struct MarkdownImporter {
             <!DOCTYPE html>
             <html xmlns="http://www.w3.org/1999/xhtml">
             <head>
-                <title>\(chapter.title)</title>
+                <title>\(escapeHTML(chapter.title))</title>
             </head>
             <body>
-                <h1>\(chapter.title)</h1>
+                <h1>\(escapeHTML(chapter.title))</h1>
                 \(chapter.bodyHTML)
             </body>
             </html>

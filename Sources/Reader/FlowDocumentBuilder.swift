@@ -184,7 +184,9 @@ enum FlowDocumentBuilder {
             return "<section class=\"hc-chapter\" id=\"hc-r\(resource)\" data-resource=\"\(resource)\"></section>"
         }
         let decoded = ChapterDecoder.decode(data).text
-        let mediaType = package.manifest[chapterURL.lastPathComponent]?.mediaType
+        let mediaType = package.spine.indices.contains(resource)
+            ? package.manifest[package.spine[resource].manifestID]?.mediaType
+            : nil
         let context = SectionContext(
             resource: resource,
             chapterURL: chapterURL,

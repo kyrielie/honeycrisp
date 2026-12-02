@@ -97,4 +97,24 @@ final class HTMLImporterTests: XCTestCase {
         XCTAssertEqual(pkg.spineURLs.count, 1)
         XCTAssertEqual(pkg.title, "Short Document")
     }
+
+    func testEscapesSpecialXMLCharactersInTitle() throws {
+        let sample = """
+        <!DOCTYPE html>
+        <html>
+        <head><title>Tom &amp; Jerry &lt;Special&gt;</title></head>
+        <body>
+            <h2>Part 1: A &amp; B &lt;3</h2>
+            <p>Content.</p>
+        </body>
+        </html>
+        """
+
+        let pkg = try HTMLDocumentImporter.createPackage(from: sample, defaultTitle: "Fallback", destinationDir: tempDir)
+        XCTAssertFalse(pkg.spineURLs.isEmpty)
+        for url in pkg.spineURLs {
+            let xml = try XMLDocument(contentsOf: url, options: [])
+            XCTAssertNotNil(xml.rootElement())
+        }
+    }
 }

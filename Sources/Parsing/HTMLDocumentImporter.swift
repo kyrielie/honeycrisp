@@ -169,7 +169,7 @@ struct HTMLDocumentImporter {
             <!DOCTYPE html>
             <html xmlns="http://www.w3.org/1999/xhtml">
             <head>
-                <title>\(chapter.title)</title>
+                <title>\(DocumentImporter.escapeHTML(chapter.title))</title>
             </head>
             <body>
                 \(chapter.bodyHTML)

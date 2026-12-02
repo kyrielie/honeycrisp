@@ -83,4 +83,17 @@ final class MarkdownImporterTests: XCTestCase {
         XCTAssertTrue(ch1.contains("<strong><em>bold italic</em></strong>"))
         XCTAssertTrue(ch1.contains("<img src=\"cat.png\" alt=\"Cat\"/>"))
     }
+
+    func testEscapesSpecialXMLCharactersInChapterTitle() throws {
+        let md = """
+        # A & B <Chapter 1>
+
+        Some paragraph text.
+        """
+
+        let pkg = try MarkdownImporter.createPackage(from: md, defaultTitle: "Fallback & <Title>", destinationDir: tempDir)
+        XCTAssertEqual(pkg.spineURLs.count, 1)
+        let xml = try XMLDocument(contentsOf: pkg.spineURLs[0], options: [])
+        XCTAssertNotNil(xml.rootElement())
+    }
 }

@@ -2124,7 +2124,7 @@ final class ReaderViewController: NSViewController {
             body { font: -apple-system-body; padding: 48px 40px; max-width: 500px; margin: auto; }
             pre { opacity: 0.6; white-space: pre-wrap; font-size: 13px; }
             </style></head>
-            <body><h3>⚠ Could not open EPUB</h3><pre>\(error.localizedDescription)</pre></body></html>
+            <body><h3>⚠ Could not open EPUB</h3><pre>\(DocumentImporter.escapeHTML(error.localizedDescription))</pre></body></html>
             """
         webView.loadHTMLString(html, baseURL: nil)
     }

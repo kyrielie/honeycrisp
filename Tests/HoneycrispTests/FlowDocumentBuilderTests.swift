@@ -204,4 +204,33 @@ final class FlowDocumentBuilderTests: XCTestCase {
         XCTAssertNotNil(servedData)
         XCTAssertEqual(servedData, Data(pagedHTML.utf8))
     }
+
+    func testRenderSectionLooksUpMediaTypeByManifestIDForHTMLWithXHTMLMediaType() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FlowDocBuilder-XHTML-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let chURL = tempDir.appendingPathComponent("chapter1.html")
+        let xhtml = "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>Before<a id=\"x\"/>After</p></body></html>"
+        try xhtml.write(to: chURL, atomically: true, encoding: .utf8)
+
+        let manifest = ["item-1": EPUBManifestItem(id: "item-1", href: "chapter1.html", mediaType: "application/xhtml+xml", properties: [], url: chURL)]
+        let spine = [EPUBSpineItem(manifestID: "item-1", url: chURL, isLinear: true)]
+        let pkg = EPUBPackage(
+            rootFolder: tempDir,
+            spineURLs: [chURL],
+            title: "Test",
+            author: "Author",
+            coverURL: nil,
+            manifest: manifest,
+            spine: spine
+        )
+
+        let rendered = try FlowDocumentBuilder.renderSection(resource: 0, package: pkg, spineLookup: [chURL: 0])
+        XCTAssertTrue(rendered.contains("<a id=\"hc-r0-x\"></a>After"), "Self-closing <a/> must not swallow trailing text when parsed as XML")
+        let searchResults = ChapterSearch.searchResults(for: "After", in: pkg)
+        XCTAssertEqual(searchResults.count, 1)
+        XCTAssertEqual(searchResults[0].characterOffset, 6)
+    }
 }

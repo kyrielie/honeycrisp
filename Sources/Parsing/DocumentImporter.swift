@@ -44,4 +44,12 @@ enum DocumentImporter {
             return try MarkdownImporter.importDocument(at: sourceURL, to: destinationDirectory)
         }
     }
+
+    static func escapeHTML(_ string: String) -> String {
+        string
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+    }
 }
