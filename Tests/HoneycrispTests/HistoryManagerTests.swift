@@ -204,6 +204,21 @@ final class HistoryManagerTests: XCTestCase {
         XCTAssertEqual(makeManager().entries[0].anchorLayout, EPUBAnchor.currentLayout)
     }
 
+    func testUpdatePositionAndProgressAreNoOpsWhenUnchanged() {
+        let url = URL(fileURLWithPath: "/books/idle.epub")
+        let manager = makeManager()
+        manager.record(url: url, title: "Idle Book")
+        manager.updatePosition(url: url, spineIndex: 2, characterOffset: 140, fraction: 0.25)
+        manager.updateProgress(url: url, percent: 35)
+
+        defaults.removeObject(forKey: "history")
+
+        manager.updatePosition(url: url, spineIndex: 2, characterOffset: 140, fraction: 0.25)
+        manager.updateProgress(url: url, percent: 35)
+
+        XCTAssertNil(defaults.data(forKey: "history"))
+    }
+
     private func blob(valid: [HistoryEntry], junkElements: Int) throws -> Data {
         let encoder = JSONEncoder()
         var pieces = try valid.map { try encoder.encode($0) }

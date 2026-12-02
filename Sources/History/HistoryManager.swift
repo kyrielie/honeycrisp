@@ -143,7 +143,9 @@ final class HistoryManager {
     /// Update reading progress for an entry identified by URL
     func updateProgress(url: URL, percent: Int) {
         guard let idx = entries.firstIndex(where: { $0.url == url }) else { return }
-        entries[idx].readingProgressPercent = min(100, max(0, percent))
+        let clamped = min(100, max(0, percent))
+        guard entries[idx].readingProgressPercent != clamped else { return }
+        entries[idx].readingProgressPercent = clamped
         save()
     }
 
@@ -152,9 +154,17 @@ final class HistoryManager {
     /// readingProgressPercent — that field keeps being computed the way it already is.
     func updatePosition(url: URL, spineIndex: Int, characterOffset: Int, fraction: Double = 0) {
         guard let idx = entries.firstIndex(where: { $0.url == url }) else { return }
+        let clampedOffset = max(0, characterOffset)
+        let clampedFraction = Locator.clamp(fraction)
+        let current = entries[idx]
+        guard current.lastSpineIndex != spineIndex
+            || current.lastCharacterOffset != clampedOffset
+            || current.lastResourceFraction != clampedFraction
+            || current.anchorLayout != EPUBAnchor.currentLayout
+        else { return }
         entries[idx].lastSpineIndex = spineIndex
-        entries[idx].lastCharacterOffset = max(0, characterOffset)
-        entries[idx].lastResourceFraction = Locator.clamp(fraction)
+        entries[idx].lastCharacterOffset = clampedOffset
+        entries[idx].lastResourceFraction = clampedFraction
         entries[idx].anchorLayout = EPUBAnchor.currentLayout
         save()
     }

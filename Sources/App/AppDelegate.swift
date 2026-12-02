@@ -158,6 +158,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationWillResignActive(_ notification: Notification) {
+        SettingsManager.shared.themeStore.flushPendingWrites()
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         SettingsManager.shared.themeStore.flushPendingWrites()
     }

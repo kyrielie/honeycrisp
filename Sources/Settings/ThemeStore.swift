@@ -349,10 +349,12 @@ final class ThemeStore {
     private func scheduleDebouncedFlush() {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
+            self.lock.lock()
             self.debounceTimer?.invalidate()
             self.debounceTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { [weak self] _ in
                 self?.flushPendingWrites()
             }
+            self.lock.unlock()
         }
     }
 
