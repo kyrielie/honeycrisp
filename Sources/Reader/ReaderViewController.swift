@@ -477,7 +477,7 @@ final class ReaderViewController: NSViewController {
 
                 let tocParser = TOCParser()
                 let tocEntries = tocParser.parseTOC(for: pkg)
-                let ao3Metadata = BookFormat.detect(url: url) == .epub ? AO3MetadataExtractor.extract(from: pkg) : nil
+                let ao3Metadata = BookFormat.detect(url: url) == .epub ? pkg.ao3Metadata : nil
 
                 DispatchQueue.main.async { [weak self] in
                     self?.finishLoading(
