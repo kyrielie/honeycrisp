@@ -20,4 +20,13 @@ final class MediaKeyCoordinatorTests: XCTestCase {
         coordinator.updateNowPlaying(state: .idle, reader: nil)
         XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
     }
+
+    func testPerformOnMainRunsWithoutDeadlockOnMainThread() {
+        let coordinator = MediaKeyCoordinator.shared
+        let status = coordinator.performOnMain {
+            XCTAssertTrue(Thread.isMainThread)
+            return .noActionableNowPlayingItem
+        }
+        XCTAssertEqual(status, .noActionableNowPlayingItem)
+    }
 }

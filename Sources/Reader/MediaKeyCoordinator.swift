@@ -23,42 +23,49 @@ final class MediaKeyCoordinator {
             commandCenter.playCommand.isEnabled = true
             commandCenter.playCommand.addTarget { [weak self] _ in
                 guard let self else { return .noActionableNowPlayingItem }
-                return DispatchQueue.main.sync {
-                    self.handlePlay()
-                }
+                return self.performOnMain { self.handlePlay() }
             }
 
             commandCenter.pauseCommand.isEnabled = true
             commandCenter.pauseCommand.addTarget { [weak self] _ in
                 guard let self else { return .noActionableNowPlayingItem }
-                return DispatchQueue.main.sync {
-                    self.handlePause()
-                }
+                return self.performOnMain { self.handlePause() }
             }
 
             commandCenter.togglePlayPauseCommand.isEnabled = true
             commandCenter.togglePlayPauseCommand.addTarget { [weak self] _ in
                 guard let self else { return .noActionableNowPlayingItem }
-                return DispatchQueue.main.sync {
-                    self.handleTogglePlayPause()
-                }
+                return self.performOnMain { self.handleTogglePlayPause() }
             }
 
             commandCenter.nextTrackCommand.isEnabled = true
             commandCenter.nextTrackCommand.addTarget { [weak self] _ in
                 guard let self else { return .noActionableNowPlayingItem }
-                return DispatchQueue.main.sync {
-                    self.handleNextTrack()
-                }
+                return self.performOnMain { self.handleNextTrack() }
             }
 
             commandCenter.previousTrackCommand.isEnabled = true
             commandCenter.previousTrackCommand.addTarget { [weak self] _ in
                 guard let self else { return .noActionableNowPlayingItem }
-                return DispatchQueue.main.sync {
-                    self.handlePreviousTrack()
-                }
+                return self.performOnMain { self.handlePreviousTrack() }
             }
+        }
+    }
+
+    nonisolated func performOnMain(
+        _ block: @escaping @MainActor () -> MPRemoteCommandHandlerStatus
+    ) -> MPRemoteCommandHandlerStatus {
+        let invokeOnMain: () -> MPRemoteCommandHandlerStatus = {
+            if #available(macOS 14.0, *) {
+                return MainActor.assumeIsolated { block() }
+            }
+            return unsafeBitCast(block, to: (() -> MPRemoteCommandHandlerStatus).self)()
+        }
+        if Thread.isMainThread {
+            return invokeOnMain()
+        }
+        return DispatchQueue.main.sync {
+            invokeOnMain()
         }
     }
 

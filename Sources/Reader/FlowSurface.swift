@@ -136,17 +136,20 @@ final class FlowSurface: FlowingSurface {
     }
 
     func applyCosmetics(_ cosmetics: ReaderCosmeticSettings, to webView: WKWebView, mode: ReadingMode) async throws {
-        guard let cssLiteral = EPUBParser.javaScriptStringLiteral(EPUBParser.readerVarsCSS(cosmetics)) else { return }
-        let js = """
-            (function() {
-              var el = document.getElementById('honeycrisp-vars');
-              if (el) el.textContent = \(cssLiteral);
-            })();
-            """
-        _ = try await webView.evaluateJavaScript(js, in: nil, in: .defaultClient)
+        let css = ReaderStyles.readerVarsCSS(cosmetics)
+        _ = try await webView.callAsyncJavaScript(
+            "var el = document.getElementById('honeycrisp-vars'); if (el) el.textContent = css;",
+            arguments: ["css": css],
+            in: nil,
+            contentWorld: .defaultClient
+        )
         if mode == .scroll {
-            _ = try? await webView.evaluateJavaScript(
-                "window.reportPageInfo && window.reportPageInfo();", in: nil, in: .defaultClient)
+            _ = try? await webView.callAsyncJavaScript(
+                "if (window.reportPageInfo) window.reportPageInfo();",
+                arguments: [:],
+                in: nil,
+                contentWorld: .defaultClient
+            )
         }
     }
 
