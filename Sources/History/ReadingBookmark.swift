@@ -63,7 +63,7 @@ final class BookmarkManager {
     /// a readable envelope of the supported version. Cleared once preserved.
     private var pendingQuarantine: (data: Data, reason: String)?
 
-    init(defaults: UserDefaults = .standard, key: String = "HoneycrispReadingBookmarks.v1") {
+    init(defaults: UserDefaults = AppStorageIsolation.userDefaults, key: String = "HoneycrispReadingBookmarks.v1") {
         self.defaults = defaults
         self.key = key
         bookmarks = []

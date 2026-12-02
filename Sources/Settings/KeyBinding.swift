@@ -123,7 +123,7 @@ extension SettingsManager {
         get {
             var result: [RebindableAction: KeyBinding] = [:]
             let stored: [String: KeyBinding]
-            if let data = UserDefaults.standard.data(forKey: "readerKeyBindings"),
+            if let data = defaults.data(forKey: "readerKeyBindings"),
                 let decoded = try? JSONDecoder().decode([String: KeyBinding].self, from: data)
             {
                 stored = decoded
@@ -139,7 +139,7 @@ extension SettingsManager {
             var raw: [String: KeyBinding] = [:]
             for (action, binding) in newValue { raw[action.rawValue] = binding }
             if let data = try? JSONEncoder().encode(raw) {
-                UserDefaults.standard.set(data, forKey: "readerKeyBindings")
+                defaults.set(data, forKey: "readerKeyBindings")
             }
             NotificationCenter.default.post(name: .keyBindingsChanged, object: nil)
         }

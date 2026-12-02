@@ -123,6 +123,14 @@ enum ChapterStyles {
         return isMono ? "monospace" : nil
     }
 
+    private static func parseFontVariant(_ val: String) -> String? {
+        val.contains("small-caps") ? "small-caps" : nil
+    }
+
+    private static func parseVerticalAlign(_ val: String) -> String? {
+        (val == "super" || val == "sub") ? val : nil
+    }
+
     /// Parses declarations block and filters against the semantic property whitelist.
     static func parseDeclarations(_ raw: String) -> (isHidden: Bool, declarations: [String: String]) {
         var isHidden = false
@@ -141,19 +149,32 @@ enum ChapterStyles {
 
             if prop == "display", parseDisplay(val) {
                 isHidden = true
-            } else if prop == "font-style", let res = parseFontStyle(val) {
-                declarations[prop] = res
-            } else if prop == "font-weight", let res = parseFontWeight(val) {
-                declarations[prop] = res
-            } else if prop == "text-decoration" || prop == "text-decoration-line", let res = parseTextDecoration(val) {
-                declarations["text-decoration"] = res
-            } else if prop == "text-align", let res = parseTextAlign(val) {
-                declarations[prop] = res
-            } else if prop == "font-family", let res = parseFontFamily(val) {
-                declarations[prop] = res
+            } else if let (key, parsed) = parseProperty(prop, value: val) {
+                declarations[key] = parsed
             }
         }
         return (isHidden, declarations)
+    }
+
+    private static func parseProperty(_ prop: String, value val: String) -> (String, String)? {
+        switch prop {
+        case "font-style":
+            return parseFontStyle(val).map { (prop, $0) }
+        case "font-weight":
+            return parseFontWeight(val).map { (prop, $0) }
+        case "text-decoration", "text-decoration-line":
+            return parseTextDecoration(val).map { ("text-decoration", $0) }
+        case "text-align":
+            return parseTextAlign(val).map { (prop, $0) }
+        case "font-family":
+            return parseFontFamily(val).map { (prop, $0) }
+        case "font-variant", "font-variant-caps":
+            return parseFontVariant(val).map { ("font-variant", $0) }
+        case "vertical-align":
+            return parseVerticalAlign(val).map { (prop, $0) }
+        default:
+            return nil
+        }
     }
 
     /// Parses all rules from raw stylesheet text, maintaining cascade source order.

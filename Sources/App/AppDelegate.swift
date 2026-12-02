@@ -38,6 +38,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// NSApplication.delegate is weak, and Honeycrisp has no nib to instantiate the delegate.
     private static var retainedDelegate: AppDelegate?
+    private static let launchDate = Date()
 
     @MainActor
     static func main() {
@@ -72,6 +73,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         MediaKeyCoordinator.shared.setup()
+        Self.cleanupOrphanedExtractionDirectories(olderThan: Self.launchDate)
         if !ReaderWindowController.hasOpenWindows {
             let windowController = ReaderWindowController()
             windowController.showWindow(nil)
@@ -158,6 +160,39 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         SettingsManager.shared.themeStore.flushPendingWrites()
+    }
+
+    /// Removes stale `EPUBReader_*` extraction directories left behind by prior crashed or force-quit runs.
+    static func cleanupOrphanedExtractionDirectories(
+        olderThan cutoff: Date,
+        in baseDirectory: URL? = nil
+    ) {
+        DispatchQueue.global(qos: .utility).async {
+            let fm = FileManager.default
+            let containerDir: URL
+            if let baseDirectory {
+                containerDir = baseDirectory
+            } else if let appSupport = try? fm.url(
+                for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false
+            ) {
+                containerDir = appSupport.appendingPathComponent("Honeycrisp", isDirectory: true)
+            } else {
+                return
+            }
+            guard let items = try? fm.contentsOfDirectory(
+                at: containerDir,
+                includingPropertiesForKeys: [.creationDateKey, .isDirectoryKey],
+                options: [.skipsHiddenFiles]
+            ) else { return }
+
+            for item in items where item.lastPathComponent.hasPrefix("EPUBReader_") {
+                let values = try? item.resourceValues(forKeys: [.creationDateKey, .isDirectoryKey])
+                guard values?.isDirectory == true else { continue }
+                if let created = values?.creationDate, created < cutoff {
+                    try? fm.removeItem(at: item)
+                }
+            }
+        }
     }
 
     // MARK: - Menu Setup

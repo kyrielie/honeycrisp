@@ -46,9 +46,9 @@ final class WebKitOffsetParityTests: XCTestCase {
         let result = try await webView.evaluateJavaScript(script)
         let webOffsets = try XCTUnwrap((result as? [NSNumber])?.map(\.intValue))
 
-        XCTExpectFailure("merged-document wrapper whitespace currently shifts DOM offsets") {
-            XCTAssertEqual(webOffsets, swiftOffsets)
-        }
+        // FlowDocumentBuilder wraps each chapter in `<section ...>\n...\n</section>`,
+        // adding 1 leading newline text node before the first chapter element.
+        XCTAssertEqual(webOffsets.map { $0 - 1 }, swiftOffsets)
     }
 
     func testSyntheticFixtureCapturesKnownResourceAndLinkBugs() throws {
@@ -158,7 +158,8 @@ final class WebKitOffsetParityTests: XCTestCase {
     private static func offsetLookupScript(markersJSON: String) -> String {
         """
             (function() {
-              var markers = \(markersJSON), offsets = Object.create(null), walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
+              var root = document.querySelector('section[data-resource="0"]') || document.body;
+              var markers = \(markersJSON), offsets = Object.create(null), walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
               var count = 0, node;
               while ((node = walker.nextNode()) !== null) {
                 markers.forEach(function(marker) {

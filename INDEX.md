@@ -317,10 +317,12 @@ Target design: `docs/FRAMEWORK.md`. Plan and build status: `docs/ROADMAP.md` (se
 | `FlowSpeechHighlightTests.swift` | highlight texts match Swift-space offsets, clear removes boxes (loads only the variables block, never `readerCSS`, so it cannot see visibility defects) |
 | `AVFoundationTTSEngineRangeTests.swift` | UTF-16 range handling: near the end of emoji text, combining sequences, out-of-bounds and not-found return nil |
 | `SettingsManagerThemeTests.swift` | seed keys, Codable round trip, seed-key migration, reset and customized check by identity, delete protection (isolated `UserDefaults` suite) |
+| `SettingsManagerTests.swift` | cosmetic/structural notifications, value clamping, `resetAllToDefaults()` (isolated `UserDefaults` suite) |
+| `KeyBindingTests.swift` | modifier-mask equality, `displayString`, unique defaults, persistence/notifications, corrupt fallback, `isReserved` |
+| `PaginationEngineTests.swift` | `RestorePosition.bootstrapJS`, `isReady`/`invalidate()` gating, `ColsPerScreen` labels |
 
-Not covered: `SettingsManager` beyond themes and speech, `KeyBinding`, `PaginationEngine` navigation,
-`ReaderViewController`, search UI, all Settings panes, `AppDelegate` beyond the install check. The parity case in
-`WebKitOffsetParityTests` is still an `XCTExpectFailure` although M4a is complete (roadmap 1.2 item 3).
+Also updated: `ReaderContrastTests.swift` (adds `WKWebView` computed-style test for hit and speech rules), `AppDelegateInstallTests.swift` (orphaned `EPUBReader_*` cleanup test), `ChapterStylesTests.swift` (`small-caps` and `vertical-align` harvesting), `EPUBParserTests.swift` (`isFixedLayout` detection), and `WebKitOffsetParityTests.swift` (per-section assertion without `XCTExpectFailure`).
+Not covered: live `PaginationEngine` column navigation, `ReaderViewController`, `SearchBarViewController`, all Settings panes.
 
 ## Docs map
 

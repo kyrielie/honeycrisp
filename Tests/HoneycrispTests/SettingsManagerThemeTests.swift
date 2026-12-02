@@ -176,4 +176,47 @@ final class SettingsManagerThemeTests: XCTestCase {
         manager.deleteTheme(paper.id)
         XCTAssertNotNil(manager.themes.first { $0.id == paper.id })
     }
+
+    func testLegacyUserDefaultsMigrationDoesNotDuplicateSeedFilesOnRescan() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ThemeMigrationTests_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = ThemeStore(directoryURL: tempDir)
+        var legacyOriginal = SettingsManager.seedThemes[0]
+        legacyOriginal.fontSizePercent = 140
+        let legacyThemes = [legacyOriginal, SettingsManager.seedThemes[1], SettingsManager.seedThemes[2]]
+        defaults.set(try JSONEncoder().encode(legacyThemes), forKey: "readerThemes")
+
+        let migratedManager = SettingsManager(defaults: defaults, themeStore: store)
+        let initialThemes = migratedManager.themes
+        XCTAssertEqual(initialThemes.count, SettingsManager.seedThemes.count)
+
+        store.rescanIfChanged()
+        let rescannedThemes = migratedManager.themes
+        XCTAssertEqual(rescannedThemes.count, SettingsManager.seedThemes.count)
+        XCTAssertEqual(rescannedThemes.first { $0.seedKey == "original" }?.id, legacyOriginal.id)
+        XCTAssertEqual(rescannedThemes.first { $0.seedKey == "original" }?.fontSizePercent, 140)
+
+        let files = try FileManager.default.contentsOfDirectory(at: tempDir, includingPropertiesForKeys: nil)
+        let themeFiles = files.filter { $0.lastPathComponent.hasSuffix(ThemeFileCodec.fileExtension) }
+        XCTAssertEqual(themeFiles.count, SettingsManager.seedThemes.count)
+    }
+
+    func testPreTypographyLegacyUserDefaultsMigrationBackfillsDefaultAndSeedKey() throws {
+        let legacyDict: [[String: Any]] = [
+            [
+                "id": UUID().uuidString,
+                "name": "Original",
+                "light": ["background": "#ffffff", "text": "#000000", "link": "#0068da"],
+                "dark": ["background": "#1c1c1e", "text": "#e8e0d4", "link": "#5aa9ff"],
+            ],
+        ]
+        defaults.set(try JSONSerialization.data(withJSONObject: legacyDict), forKey: "readerThemes")
+
+        let themes = manager.themes
+        XCTAssertEqual(themes.count, SettingsManager.seedThemes.count)
+        XCTAssertEqual(themes.filter { $0.seedKey == "original" }.count, 1)
+    }
 }

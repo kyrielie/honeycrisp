@@ -340,4 +340,26 @@ final class EPUBParserTests: XCTestCase {
         }
         return root
     }
+
+    func testFixedLayoutMetadataSetsIsFixedLayout() throws {
+        let root = try makeEPUBRoot(
+            opfPath: "OPS/content.opf",
+            opf: """
+                <package xmlns="http://www.idpf.org/opf" version="3.0">
+                  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+                    <dc:title>FXL Book</dc:title>
+                    <meta property="rendition:layout">pre-paginated</meta>
+                  </metadata>
+                  <manifest>
+                    <item id="ch1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
+                  </manifest>
+                  <spine><itemref idref="ch1"/></spine>
+                </package>
+                """,
+            files: ["OPS/chapter1.xhtml"]
+        )
+
+        let pkg = try EPUBParser().parsePackage(at: root)
+        XCTAssertTrue(pkg.isFixedLayout)
+    }
 }

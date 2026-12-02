@@ -130,13 +130,13 @@ enum ReaderStyles {
     /* Search highlight colours */
     mark.ql-hit {
         background-color: var(--reader-hit-bg) !important;
-        color: var(--reader-hit-text);
+        color: var(--reader-hit-text) !important;
         border-radius: 2px;
         padding: 0 1px;
     }
     mark.ql-hit.ql-active {
         background-color: var(--reader-hit-active-bg) !important;
-        color: var(--reader-hit-active-text);
+        color: var(--reader-hit-active-text) !important;
         outline: 2px solid var(--reader-hit-text);
     }
 
@@ -222,7 +222,6 @@ enum ReaderStyles {
         border-inline-start: 3px solid color-mix(in srgb, currentColor 20%, transparent);
         padding-inline-start: 12px;
         margin-inline: 0;
-        color: color-mix(in srgb, currentColor 80%, black);
     }
 
     code, pre {

@@ -91,10 +91,16 @@ final class EPUBResourceSchemeHandler: NSObject, WKURLSchemeHandler {
         "jpeg": "image/jpeg",
         "gif": "image/gif",
         "webp": "image/webp",
+        "avif": "image/avif",
         "woff": "font/woff",
         "woff2": "font/woff2",
         "ttf": "font/ttf",
         "otf": "font/otf",
+        "mp3": "audio/mpeg",
+        "m4a": "audio/mp4",
+        "ogg": "audio/ogg",
+        "mp4": "video/mp4",
+        "webm": "video/webm",
     ]
 
     static func mimeType(for url: URL, isAppResource: Bool = false) -> String {

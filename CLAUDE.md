@@ -146,8 +146,7 @@ Trigger: "implement the plan across multiple passes". Work from the plan; do not
 - A test passes or fails. Do not write tests that only record. Measurements and other diagnostics go to a
   file through `TestDiagnostics.write` (`build/diagnostics/`, gitignored, cleared by `test.sh`), never only
   to stdout or an Xcode attachment, so results can be read from the repo.
-- No tests exist for `SettingsManager`, `KeyBinding`, `PaginationEngine` (beyond `RestorePosition`),
-  `ReaderViewController`, or search UI. Say so when a change touches them.
+- No tests exist for live `PaginationEngine` navigation, `ReaderViewController`, or search UI (`SettingsManager`, `KeyBinding`, and `PaginationEngine` bootstrap/gating have unit tests). Say so when a change touches them.
 
 ## Doc drift
 Settings has six tabs (General, Reading, Formatting, Appearance, History, Shortcuts). Known drift and dead code that the docs name

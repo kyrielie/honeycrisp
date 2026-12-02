@@ -220,15 +220,7 @@ final class ReaderViewController: NSViewController {
             surface = flow
         }
 
-        // Registered before the WKWebView is constructed — Ambrosia's invariant 6
-        // requires this ordering. WebKit usually tolerates late registration
-        // since content hasn't loaded yet, but that's not guaranteed, so align
-        // with the documented-safe order rather than relying on it.
-        msgController.add(ProgressMessageHandler(owner: self), name: "progressHandler")
-        msgController.add(PositionMessageHandler(owner: self), name: "positionHandler")
-        msgController.add(PageActionMessageHandler(owner: self), name: "pageAction")
-        msgController.add(PositionUpdateMessageHandler(owner: self), name: "positionUpdate")
-        msgController.add(PageInfoMessageHandler(owner: self), name: "pageInfoHandler")
+        // Surface installs its message handlers in WKContentWorld.defaultClient.
 
         webView = ReaderWebView(frame: NSRect(x: 0, y: 0, width: 780, height: 920), configuration: cfg)
         webView.navigationDelegate = self
@@ -540,6 +532,9 @@ final class ReaderViewController: NSViewController {
 
         renderCurrentContent()
         showLoading(false)
+        if pkg.isFixedLayout {
+            showFixedLayoutWarning()
+        }
         startPositionSaveTimer()
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
@@ -2113,6 +2108,15 @@ final class ReaderViewController: NSViewController {
         }
     }
 
+    private func showFixedLayoutWarning() {
+        guard let window = view.window else { return }
+        let alert = NSAlert()
+        alert.messageText = "Fixed-Layout EPUB"
+        alert.informativeText = "This book uses fixed-layout formatting, which is not fully supported in reflowable reading mode."
+        alert.alertStyle = .informational
+        alert.beginSheetModal(for: window)
+    }
+
     private func showError(_ error: Error) {
         let html = """
             <!doctype html><html>
@@ -2416,7 +2420,8 @@ extension ReaderViewController: WKNavigationDelegate {
         }
         switch currentMode {
         case .scroll:
-            if surface is FlowSurface {
+            if let flow = surface as? FlowSurface {
+                flow.schemeHandler.appResources.removeValue(forKey: FlowSurface.flowResourcePath)
                 let restoreJS = scrollRestoreBootstrapJS()
                 if !restoreJS.isEmpty {
                     evaluateInSurfaceWorld(restoreJS)
@@ -2675,96 +2680,6 @@ extension ReaderViewController: NSToolbarDelegate {
         // SettingsWindowController already uses for its own controls.
         btn.setAccessibilityLabel(tooltip)
         return btn
-    }
-}
-
-// MARK: - WKScriptMessageHandler (progress)
-
-private class ProgressMessageHandler: NSObject, WKScriptMessageHandler {
-    weak var owner: ReaderViewController?
-    init(owner: ReaderViewController) { self.owner = owner }
-
-    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let pct = message.body as? Int else { return }
-        owner?.didReceiveProgress(pct)
-    }
-}
-
-private class PositionMessageHandler: NSObject, WKScriptMessageHandler {
-    weak var owner: ReaderViewController?
-    init(owner: ReaderViewController) { self.owner = owner }
-
-    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        if let position = message.body as? [String: Any],
-            let offset = position["offset"] as? Int,
-            let fraction = position["fraction"] as? Double
-        {
-            owner?.didReceivePosition(offset: offset, fraction: fraction)
-            return
-        }
-        guard let offset = message.body as? Int else { return }
-        owner?.didReceivePosition(offset)
-    }
-}
-
-/// Receives `{ action: 'nextSpineItem' | 'prevSpineItem' }` from PaginationJS's
-/// qlNextPage/qlPrevPage when a page turn runs past the current spine item's
-/// last/first column.
-private class PageActionMessageHandler: NSObject, WKScriptMessageHandler {
-    weak var owner: ReaderViewController?
-    init(owner: ReaderViewController) { self.owner = owner }
-
-    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        // PaginationJS posts JSON.stringify({...}) — a String, not a dictionary.
-        guard let str = message.body as? String,
-            let data = str.data(using: .utf8),
-            let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let action = dict["action"] as? String
-        else { return }
-        owner?.didReceivePageAction(forward: action == "nextSpineItem")
-    }
-}
-
-/// Receives `{ fraction, column, totalColumns }` from PaginationJS's
-/// _postPositionUpdate, posted after every column navigation (page turn or
-/// restore). Triggers a position save via the same flushPositionSave path scroll
-/// mode's debounced scroll listener drives, and updates the page-count display.
-private class PositionUpdateMessageHandler: NSObject, WKScriptMessageHandler {
-    weak var owner: ReaderViewController?
-    init(owner: ReaderViewController) { self.owner = owner }
-
-    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let str = message.body as? String,
-            let data = str.data(using: .utf8),
-            let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else {
-            owner?.didReceivePositionUpdate(column: nil, totalColumns: nil)
-            return
-        }
-        let column = (dict["column"] as? NSNumber)?.intValue
-        let total = (dict["totalColumns"] as? NSNumber)?.intValue
-        owner?.didReceivePositionUpdate(column: column, totalColumns: total)
-    }
-}
-
-/// Receives `{ page, totalPages, spineIndex, spineCount }` from
-/// EPUBParser's honeycrispPageInfo() (scroll mode only). Updates the
-/// page-count toolbar label.
-private class PageInfoMessageHandler: NSObject, WKScriptMessageHandler {
-    weak var owner: ReaderViewController?
-    init(owner: ReaderViewController) { self.owner = owner }
-
-    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let str = message.body as? String,
-            let data = str.data(using: .utf8),
-            let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let page = (dict["page"] as? NSNumber)?.intValue,
-            let totalPages = (dict["totalPages"] as? NSNumber)?.intValue,
-            let spineIndex = (dict["spineIndex"] as? NSNumber)?.intValue,
-            let spineCount = (dict["spineCount"] as? NSNumber)?.intValue
-        else { return }
-        owner?.didReceiveScrollPageInfo(
-            page: page, totalPages: totalPages, spineIndex: spineIndex, spineCount: spineCount)
     }
 }
 

@@ -120,4 +120,43 @@ final class ThemeStoreTests: XCTestCase {
         // File should still exist on disk untouched
         XCTAssertTrue(FileManager.default.fileExists(atPath: corruptFile.path))
     }
+
+    func testDuplicateSeedKeyFilesAreDeduplicatedPreferringCustomized() throws {
+        let store = ThemeStore(directoryURL: tempDirectory)
+        let originalSeed = try XCTUnwrap(store.themes.first { $0.seedKey == "original" })
+        let unmodifiedFile = tempDirectory.appendingPathComponent("Original.honeycrisp-theme.json")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: unmodifiedFile.path))
+
+        var customizedCopy = originalSeed
+        customizedCopy = Theme(
+            id: UUID(),
+            name: originalSeed.name,
+            light: originalSeed.light,
+            dark: originalSeed.dark,
+            fontFamily: originalSeed.fontFamily,
+            fontSizePercent: 150,
+            isDefault: true,
+            seedKey: "original"
+        )
+        let duplicateFile = tempDirectory.appendingPathComponent("Original-2.honeycrisp-theme.json")
+        let data = try ThemeFileCodec.encode(theme: customizedCopy)
+        try data.write(to: duplicateFile, options: .atomic)
+
+        store.rescanIfChanged()
+
+        let originals = store.themes.filter { $0.seedKey == "original" }
+        XCTAssertEqual(originals.count, 1)
+        XCTAssertEqual(originals.first?.id, customizedCopy.id)
+        XCTAssertEqual(originals.first?.fontSizePercent, 150)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: unmodifiedFile.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: duplicateFile.path))
+    }
+
+    func testSharedStoresAreIsolatedDuringTestHostExecution() {
+        XCTAssertTrue(AppStorageIsolation.isRunningTests)
+        XCTAssertNotEqual(SettingsManager.shared.defaults, UserDefaults.standard)
+        let tempPath = FileManager.default.temporaryDirectory.standardizedFileURL.path
+        let sharedThemesPath = ThemeStore.shared.directoryURL.standardizedFileURL.path
+        XCTAssertTrue(sharedThemesPath.hasPrefix(tempPath))
+    }
 }

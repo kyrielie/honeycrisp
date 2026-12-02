@@ -293,15 +293,15 @@ final class SettingsManager {
     static let shared = SettingsManager()
     static let settingsChangedNotification = Notification.Name("ReaderSettingsChanged")
 
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
     let themeStore: ThemeStore
 
     /// `defaults` is injectable so tests can use an isolated suite instead of the app's domain.
-    init(defaults: UserDefaults = .standard, themeStore: ThemeStore? = nil) {
+    init(defaults: UserDefaults = AppStorageIsolation.userDefaults, themeStore: ThemeStore? = nil) {
         self.defaults = defaults
         if let themeStore {
             self.themeStore = themeStore
-        } else if defaults == .standard {
+        } else if defaults == AppStorageIsolation.userDefaults {
             self.themeStore = .shared
         } else {
             let tempDir = FileManager.default.temporaryDirectory
@@ -418,8 +418,9 @@ final class SettingsManager {
             let decoded = try? JSONDecoder().decode([Theme].self, from: data),
             !decoded.isEmpty
         {
+            var current = decoded
             if !Self.dataHasPerThemeTypography(data) {
-                let migrated = decoded.map { theme -> Theme in
+                current = current.map { theme -> Theme in
                     var updatedTheme = theme
                     updatedTheme.fontFamily =
                         self.defaults.string(forKey: "readerFontFamily")
@@ -440,22 +441,19 @@ final class SettingsManager {
                         ? 24 : self.defaults.integer(forKey: "readerPaddingV")
                     return updatedTheme
                 }
-                return migrated
             }
             if !Self.dataHasIsDefaultFlag(data) {
-                return Self.backfillSeedKeys(Self.backfillIsDefault(decoded))
+                current = Self.backfillIsDefault(current)
             }
-            if decoded.contains(where: { $0.isDefault && $0.seedKey == nil }) {
-                return Self.backfillSeedKeys(decoded)
+            if current.contains(where: { $0.isDefault && $0.seedKey == nil }) {
+                current = Self.backfillSeedKeys(current)
             }
-            let existingSeedKeys = Set(decoded.compactMap(\.seedKey))
+            let existingSeedKeys = Set(current.compactMap(\.seedKey))
             let missingSeeds = Self.seedThemes.filter { !existingSeedKeys.contains($0.seedKey ?? "") }
             if !missingSeeds.isEmpty {
-                var migrated = decoded
-                migrated.append(contentsOf: missingSeeds)
-                return migrated
+                current.append(contentsOf: missingSeeds)
             }
-            return decoded
+            return current
         }
         return Self.migrateLegacyThemes(defaults: defaults)
     }
@@ -489,7 +487,7 @@ final class SettingsManager {
             if let data = try? JSONEncoder().encode(themesToMigrate) {
                 defaults.set(data, forKey: "readerThemes")
             }
-            themeStore.setThemes(themesToMigrate, debounce: false)
+            themeStore.replaceThemesForMigration(themesToMigrate)
             defaults.set(true, forKey: "readerThemesMigratedToFiles")
         }
     }

@@ -30,9 +30,7 @@ final class ThemeStore {
     private let lock = NSLock()
 
     static var defaultDirectoryURL: URL {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        return appSupport.appendingPathComponent("Honeycrisp/Themes", isDirectory: true)
+        AppStorageIsolation.themesDirectoryURL
     }
 
     init(
@@ -124,6 +122,7 @@ final class ThemeStore {
         var loadedThemes: [Theme] = []
         var loadedFileMap: [UUID: URL] = [:]
         var seenIDs: Set<UUID> = []
+        var seenSeedKeys: [String: Int] = [:]
 
         let items: [URL]
         do {
@@ -137,7 +136,9 @@ final class ThemeStore {
             items = []
         }
 
-        let themeFiles = items.filter { $0.pathExtension == "json" && $0.lastPathComponent.hasSuffix(ThemeFileCodec.fileExtension) }
+        let themeFiles = items
+            .filter { $0.pathExtension == "json" && $0.lastPathComponent.hasSuffix(ThemeFileCodec.fileExtension) }
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
 
         for fileURL in themeFiles {
             do {
@@ -147,7 +148,31 @@ final class ThemeStore {
                     Self.log.warning("Duplicate theme id \(theme.id) in \(fileURL.lastPathComponent); skipping duplicate")
                     continue
                 }
+                if let seedKey = theme.seedKey, let existingIndex = seenSeedKeys[seedKey] {
+                    let existingTheme = loadedThemes[existingIndex]
+                    let seed = seedThemes.first { $0.seedKey == seedKey }
+                    let candidateModified = seed.map { isModifiedFromSeed(theme, seed: $0) } ?? false
+                    let existingModified = seed.map { isModifiedFromSeed(existingTheme, seed: $0) } ?? false
+                    if candidateModified && !existingModified {
+                        let oldURL = loadedFileMap.removeValue(forKey: existingTheme.id)
+                        seenIDs.remove(existingTheme.id)
+                        seenIDs.insert(theme.id)
+                        loadedThemes[existingIndex] = theme
+                        loadedFileMap[theme.id] = fileURL
+                        if let oldURL {
+                            try? fileManager.removeItem(at: oldURL)
+                        }
+                        Self.log.warning("Replaced duplicate unmodified seed '\(seedKey)' with customized copy in \(fileURL.lastPathComponent)")
+                    } else {
+                        try? fileManager.removeItem(at: fileURL)
+                        Self.log.warning("Removed duplicate seed '\(seedKey)' file \(fileURL.lastPathComponent)")
+                    }
+                    continue
+                }
                 seenIDs.insert(theme.id)
+                if let seedKey = theme.seedKey {
+                    seenSeedKeys[seedKey] = loadedThemes.count
+                }
                 loadedThemes.append(theme)
                 loadedFileMap[theme.id] = fileURL
             } catch {
@@ -155,6 +180,23 @@ final class ThemeStore {
             }
         }
         return (loadedThemes, loadedFileMap)
+    }
+
+    private func isModifiedFromSeed(_ theme: Theme, seed: Theme) -> Bool {
+        theme.name != seed.name
+            || theme.light != seed.light
+            || theme.dark != seed.dark
+            || theme.fontFamily != seed.fontFamily
+            || theme.fontSizePercent != seed.fontSizePercent
+            || theme.lineHeight != seed.lineHeight
+            || theme.maxWidth != seed.maxWidth
+            || theme.paddingH != seed.paddingH
+            || theme.paddingV != seed.paddingV
+            || theme.textAlignment != seed.textAlignment
+            || theme.hyphenate != seed.hyphenate
+            || theme.paragraphSpacing != seed.paragraphSpacing
+            || theme.paragraphIndent != seed.paragraphIndent
+            || theme.boldWeight != seed.boldWeight
     }
 
     private func ensureSeeds(in loadedThemes: inout [Theme], fileMap: inout [UUID: URL]) {
@@ -197,6 +239,43 @@ final class ThemeStore {
     }
 
     // MARK: - Mutation & Saving
+
+    /// Replaces all themes on disk and in memory during one-time legacy migration,
+    /// including removing any freshly-seeded default files whose IDs differ from
+    /// the migrated themes.
+    func replaceThemesForMigration(_ newThemes: [Theme]) {
+        lock.lock()
+        debounceTimer?.invalidate()
+        debounceTimer = nil
+        pendingWrites.removeAll()
+        pendingDeletions.removeAll()
+
+        let oldThemes = cachedThemes
+        let newIDs = Set(newThemes.map(\.id))
+        let removedIDs = Set(oldThemes.map(\.id)).subtracting(newIDs)
+        var filesToDelete: [URL] = []
+        for id in removedIDs {
+            if let url = themeFileMap.removeValue(forKey: id) {
+                filesToDelete.append(url)
+            }
+        }
+        cachedThemes = sortThemes(newThemes)
+        lock.unlock()
+
+        guard !isReadOnly else { return }
+
+        for fileURL in filesToDelete {
+            try? fileManager.removeItem(at: fileURL)
+        }
+
+        for theme in newThemes {
+            if let writtenURL = writeThemeAtomically(theme) {
+                lock.lock()
+                themeFileMap[theme.id] = writtenURL
+                lock.unlock()
+            }
+        }
+    }
 
     /// Updates the in-memory cache and schedules debounced file writes.
     func setThemes(_ newThemes: [Theme], debounce: Bool = true) {

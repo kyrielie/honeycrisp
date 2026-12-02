@@ -81,9 +81,9 @@ final class HistoryManager {
     private var pendingQuarantine: (data: Data, reason: String)?
 
     init(
-        defaults: UserDefaults = .standard,
+        defaults: UserDefaults = AppStorageIsolation.userDefaults,
         key: String = "EPUBReaderHistory",
-        maxEntries: Int = 100
+        maxEntries: Int = 300
     ) {
         self.defaults = defaults
         self.key = key

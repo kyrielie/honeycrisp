@@ -40,34 +40,26 @@ over from earlier milestones and unchanged.
 
 ### 1.2 Known gaps today
 
-1. Speech highlight overlay boxes and search-hit marks are probably invisible. Verified in `ReaderStyles.readerCSS`: `.hc-sp-s`, `.hc-sp-w` and
-   `mark.ql-hit` set `background` without `!important`, and the universal rule `* { background-color: transparent !important }`
-   outranks them. Nothing sets inline styles on them (`ReaderScripts.swift`). A prior handoff plan measured the same cascade in
-   headless Chromium; it was not observed in WebKit or in the app. Paged documents add a second defect (`max-width: 100% !important`
-   collapses the zero-width overlay container). No test sees either, because `FlowSpeechHighlightTests` never loads `readerCSS`.
+1. Speech highlight overlay boxes and search-hit marks CSS: fixed in `ReaderStyles.readerCSS` (`!important` on `background-color` and `color` for `mark.ql-hit`, `mark.ql-hit.ql-active`, `.hc-sp-s`, `.hc-sp-w`, and `max-width: none !important` on `#hc-speech-hl`), verified in `WKWebView` by `ReaderContrastTests.testComputedHitColorsSurviveUniversalRuleInWebKit`. Remaining follow-ons: scroll selection extent, follow-along for long/wrapped sentences, "Speak from Here" across chapter sections, and a word-callback section gate in `AVFoundationTTSEngine`.
 2. The M4a gate for the flow surface was never recorded here. `ReaderBaselineTests` now builds the flow document (it calls
    `FlowDocumentBuilder.buildDocument`), but the tables in M3 are the old merged-document and host numbers, and no flow-surface
    figure or large-book figure is recorded.
-3. `WebKitOffsetParityTests.testOffsetParityForEntitiesUnicodeWhitespaceAndSelfClosingAnchor` is still an `XCTExpectFailure`
-   (decision B1 says "until M4a replaces the merged document"). M4a is complete and the merged document is deleted, so the
-   expectation is stale. The offset contract for the flow surface is covered per section by `ChapterPipelineParityTests`.
+3. Closed (Decision B1): `WebKitOffsetParityTests.testOffsetParityForEntitiesUnicodeWhitespaceAndSelfClosingAnchor` now roots its TreeWalker at `section[data-resource="0"]` and asserts per-section parity (accounting for the 1-character `<section>\n` wrapper newline), with the stale `XCTExpectFailure` removed.
 4. Dead code (Verified by grep): `FlowSurfaceFlag` and the `HONEYCRISP_FLOW` and `HONEYCRISP_LEGACY` variables are read only by a test,
    because the legacy path was deleted in M5; the six forwarding members at the end of `EPUBParser` (`readerJS`, `readerCSS`,
    `readerVarsCSS`, `monospaceStack`, `imageVisibilityCSS`, `paginatedColumnCSS`) only call `ReaderScripts` and `ReaderStyles`.
 5. The three speech settings `speechHighlight`, `speechHighlightWord` and `speechFollow` (all default on) have no control in
    Settings; the Reading tab has voice, rate and auto-scroll only.
-6. No tests for `KeyBinding`, `SearchBarViewController` or `ReaderViewController`; `SettingsManager` is tested for themes and
-   speech only; `PaginationEngine` navigation is covered only through the surface tests.
-7. `ReaderViewController.swift` is 2,910 lines and still holds speech, bookmark, history and flag-mode glue (FRAMEWORK section 2).
+6. No tests for `SearchBarViewController` or `ReaderViewController`; `KeyBinding`, `SettingsManager` (beyond themes/speech), and `PaginationEngine` bootstrap/gating now have unit coverage (`KeyBindingTests`, `SettingsManagerTests`, `PaginationEngineTests`), while live `PaginationEngine` navigation is covered through the surface tests.
+7. `ReaderViewController.swift` is ~2,840 lines and still holds speech, bookmark, history and flag-mode glue (FRAMEWORK section 2).
 8. The pre-migration `readerThemes` blob stays in `UserDefaults` as a rollback copy indefinitely (M2.1 non-blocking default).
-9. Compiler warnings (Xcode 26.3, Swift 5.9 language mode). The mechanical ones are fixed (needless `try?`, an unused result, an unused
-   binding, `nonisolated static let scheme`). Still open: (a) `FlowSurface.applyCosmetics` warns that its `try await webView.evaluateJavaScript(...)`
+9. Compiler warnings (Xcode 26.3, Swift 5.9 language mode). The mechanical ones and the AppIcon `Contents.json` entry (`icon-mac-128x128.png`) are fixed. Still open: (a) `FlowSurface.applyCosmetics` warns that its `try await webView.evaluateJavaScript(...)`
    calls throw and await nothing, which suggests they resolve to the fire-and-forget overload (Unverified: check which overload Xcode picks;
    do not silence it by deleting the keywords); (b) Swift 6 isolation warnings: the `FlowSurface.init` default argument builds a main-actor
    `EPUBResourceSchemeHandler` in a nonisolated context, and four `ReaderViewController` closures (structural-reload debounce timer,
    `evaluateJavaScript` completions, resize path) read main-actor `surface` properties from `@Sendable` closures. A fix needs `@MainActor`
    on `FlowSurface` (six test files construct it synchronously) or a hop that changes timing, and `MainActor.assumeIsolated` needs macOS 14
-   while the app deploys to 13.0; (c) the AppIcon set names a missing `icon-mac-128x128 1.png` while `icon-mac-128x128.png` is unassigned.
+   while the app deploys to 13.0.
 
 Largest real book (owner-supplied; structure Verified by unpacking): 307 chapters, 26.0 MB of XHTML, 23.07M characters, 4.07M
 words, no images, no scripts. The owner reports that 2.2.1 opens and reads it, with slow style changes and janky fast scrolling,
@@ -557,16 +549,16 @@ Ordered by risk to readers first, then by cost. Sizes as in section 3. Each item
 
 | # | Item | Why | Size | Gate or decision |
 |---|---|---|---|---|
-| 1 | Make the speech highlight and search hits visible: give `#hc-speech-hl` boxes and `mark.ql-hit` declarations that outrank the universal `*` rule, fix the paged-mode `max-width` collapse, then add a test that loads the real `readerCSS` and asserts computed colors (1.2 item 1). Follow-ons in the same series: selection extent in scroll mode, follow-along for long and wrapped sentences, "Speak from Here" across chapter sections, a word-callback section gate in `AVFoundationTTSEngine`, and Settings controls for the three speech keys (1.2 item 5). | The feature exists but cannot be seen; search hits share the same defect. Cheapest fix with the largest visible effect. | S for the CSS and test, M for the series | Owner confirms the symptom is in scroll mode before the selection-extent pass; no persisted-format change; `currentLayout` unchanged |
+| 1 | Speech follow-ons (CSS visibility and `ReaderContrastTests` WebKit check are done): selection extent in scroll mode, follow-along for long and wrapped sentences, "Speak from Here" across chapter sections, a word-callback section gate in `AVFoundationTTSEngine`, and Settings controls for the three speech keys (1.2 item 5). | Completes the speech UX beyond basic highlight visibility. | M | Owner confirms the symptom is in scroll mode before the selection-extent pass; no persisted-format change; `currentLayout` unchanged |
 | 2 | Record the M4a gate (2,000-page fixture and the 4.07M-word book on the flow surface), then decide the chapter host: keep frozen, or delete `ChapterHostSurface` and its 16 test files (about 1,233 source and 2,826 test lines, plus 21 references in `ReaderViewController`). | Two surfaces cost review and test time. R20 keeps the host only until a measured large-book gate says whether windowing is needed. | S to measure, M to delete | Blocking owner decision after the numbers; deletion amends R2, R20 and FRAMEWORK C5 |
-| 3 | Close decision B1: replace the stale `XCTExpectFailure` in `WebKitOffsetParityTests` with a per-section assertion, or delete the case if `ChapterPipelineParityTests` already covers it. | A permanent expected failure hides a regression in the offset contract (C2). | S | None |
+| 3 | Done (Decision B1): `WebKitOffsetParityTests` now asserts per-section parity without `XCTExpectFailure`. | Closed. | S | None |
 | 4 | Remove dead code: `FlowSurfaceFlag` and its test, the six forwarding members at the end of `EPUBParser`, and the unused speech JS functions `honeycrispCurrentSpeechText` and `honeycrispSpeechOffsetOnScreen` (with the one test that keeps the first alive). Update `INDEX.md` in the same pass. | Misleading flags and shims; the roadmap and architecture documents had described the legacy path as live. | S | Behavior-neutral; call sites move to `ReaderStyles` and `ReaderScripts` |
-| 5 | Close the test gaps that need no WebKit: `KeyBinding` (encode, decode, defaults, conflicts), `SettingsManager` setters and reset coverage for each tab, `PaginationEngine` navigation. | The riskiest untested code is persistence and key handling. | M | None |
+| 5 | Remaining test gaps: live `PaginationEngine` navigation, `SearchBarViewController`, and `ReaderViewController` (`KeyBindingTests`, `SettingsManagerTests`, and `PaginationEngineTests` unit coverage are done). | Completes coverage beyond pure unit tests. | M | None |
 | 6 | M8 chrome: title and subtitle, then the combined Aa popover, then the theme preview toggle. | The one unbuilt parallel milestone; all items are independent of the pipeline. | M | None; M10 follows only when macOS 26 can be tested |
 | 7 | M7.2 PDF (`PagedSurface`, `Locator.page`, PDFKit search, format discriminator in persistence per C7). | The largest format still missing; CBZ and MOBI follow. | L | Owner decision to proceed; persisted-format change |
-| 8 | Split `ReaderViewController` by contract, one layer boundary per PR: speech glue first (it already has its own delegate extension and coordinator), then bookmarks and navigation history. | 2,910 lines in one class; FRAMEWORK section 2 marks it as mixed L3, L4 and L5. | M each | Behavior-neutral; only after items 1 and 2, which touch the same regions |
+| 8 | Split `ReaderViewController` by contract, one layer boundary per PR: speech glue first (it already has its own delegate extension and coordinator), then bookmarks and navigation history. | ~2,840 lines in one class; FRAMEWORK section 2 marks it as mixed L3, L4 and L5. | M each | Behavior-neutral; only after items 1 and 2, which touch the same regions |
 | 9 | Window state restoration (`isRestorable = false` today): restore the book URL and frame through the security-scoped bookmark, never the reading position. | Known gap since the architecture review; not in any milestone. | M | Owner decision; brushes no non-goal |
 | 10 | Copy and process: the README and `site/index.html` call Honeycrisp an EPUB reader while HTML, Markdown and plain text also open; consider running `swiftlint` in CI (`CLAUDE.md` says it does not today); keep handoff plans outside the repo tree (`make_upload_zip.sh` packs untracked files, so local handoff files ship in every review zip). | Small, removes recurring drift. | S | Owner decision on CI |
-| 11 | Clear the open compiler warnings (section 1.2 item 9): fix the AppIcon `Contents.json`, resolve the `FlowSurface` overload question first, then the Swift 6 isolation group as one deliberate pass with tests. | Warnings hide new ones, and the isolation group becomes errors in Swift 6 language mode. | S then M | Check the `evaluateJavaScript` overload before changing it |
+| 11 | Clear the remaining compiler warnings (section 1.2 item 9; AppIcon `Contents.json` is fixed): resolve the `FlowSurface` overload question first, then the Swift 6 isolation group as one deliberate pass with tests. | Warnings hide new ones, and the isolation group becomes errors in Swift 6 language mode. | S then M | Check the `evaluateJavaScript` overload before changing it |
 
 Blocking owner decisions: item 2 (after measuring), item 7, item 9. Non-blocking: items 10 and 11.

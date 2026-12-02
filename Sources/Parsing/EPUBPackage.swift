@@ -20,6 +20,7 @@ struct EPUBPackage {
     let version: String?
     let navigationURL: URL?
     let landmarks: [EPUBLandmark]
+    let isFixedLayout: Bool
     /// AO3 preface metadata, present when the first spine item contains a `dl.tags` block.
     /// Extracted lazily by `AO3MetadataExtractor`; nil for non-AO3 books.
     let ao3Metadata: AO3MetadataRecord?
@@ -41,6 +42,7 @@ struct EPUBPackage {
         publicationDate: String? = nil,
         bookDescription: String? = nil,
         subjects: [String] = [],
+        isFixedLayout: Bool = false,
         ao3Metadata: AO3MetadataRecord? = nil
     ) {
         self.rootFolder = rootFolder
@@ -55,6 +57,7 @@ struct EPUBPackage {
         self.version = version
         self.navigationURL = navigationURL
         self.landmarks = landmarks
+        self.isFixedLayout = isFixedLayout
         self.language = language
         self.publisher = publisher
         self.identifier = identifier

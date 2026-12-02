@@ -206,4 +206,20 @@ final class ChapterStylesTests: XCTestCase {
         XCTAssertEqual(try body.select("style").size(), 0)
         XCTAssertEqual(try body.select("p").attr("style"), "font-style: italic;")
     }
+
+    func testSmallCapsAndVerticalAlignAreHarvested() throws {
+        let css = """
+        .sc { font-variant: small-caps; }
+        .sc2 { font-variant-caps: small-caps; }
+        .fn { vertical-align: super; }
+        .sub { vertical-align: sub; }
+        .mid { vertical-align: middle; }
+        """
+        let rules = ChapterStyles.parseRules(from: css)
+        XCTAssertEqual(rules.count, 4)
+        XCTAssertEqual(rules[0].declarations["font-variant"], "small-caps")
+        XCTAssertEqual(rules[1].declarations["font-variant"], "small-caps")
+        XCTAssertEqual(rules[2].declarations["vertical-align"], "super")
+        XCTAssertEqual(rules[3].declarations["vertical-align"], "sub")
+    }
 }
