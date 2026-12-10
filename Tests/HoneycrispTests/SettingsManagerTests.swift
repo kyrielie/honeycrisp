@@ -90,4 +90,18 @@ final class SettingsManagerTests: XCTestCase {
         XCTAssertEqual(settings.keyBindings[.toggleBookmark], RebindableAction.toggleBookmark.defaultBinding)
         XCTAssertFalse(settings.isReaderCustomized)
     }
+
+    func testAO3PrefaceSettingsPersistAndReset() {
+        XCTAssertFalse(settings.styleAO3Preface)
+        XCTAssertEqual(settings.ao3WorkLayoutOrder, .ao3Web)
+
+        settings.styleAO3Preface = true
+        settings.ao3WorkLayoutOrder = .titleFirst
+        XCTAssertTrue(settings.styleAO3Preface)
+        XCTAssertEqual(settings.ao3WorkLayoutOrder, .titleFirst)
+
+        settings.resetAllToDefaults()
+        XCTAssertFalse(settings.styleAO3Preface)
+        XCTAssertEqual(settings.ao3WorkLayoutOrder, .ao3Web)
+    }
 }

@@ -15,7 +15,7 @@ import Foundation
 /// reaches `applyUserCSS` as an argument and is only ever assigned to `textContent`.
 enum ChapterHostScript {
     /// The complete script: `sourceHead` followed directly by `sourceTail` (split only to keep each file short).
-    static let source = sourceHead + sourceTail
+    static let source = sourceHead + sourceFeatures + sourceTail
 
     /// First half: sizing, measured heights, offsets, scroll-to and user CSS.
     private static let sourceHead = #"""

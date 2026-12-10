@@ -124,4 +124,11 @@ private final class NavigationWatcher: NSObject, WKNavigationDelegate {
     let onFinish: () -> Void
     init(onFinish: @escaping () -> Void) { self.onFinish = onFinish }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { onFinish() }
+
+    func testContentTypeHeaderIncludesUTF8CharsetForTextTypes() {
+        XCTAssertEqual(EPUBResourceSchemeHandler.contentTypeHeader(for: "text/html"), "text/html; charset=utf-8")
+        XCTAssertEqual(EPUBResourceSchemeHandler.contentTypeHeader(for: "application/xhtml+xml"), "application/xhtml+xml; charset=utf-8")
+        XCTAssertEqual(EPUBResourceSchemeHandler.contentTypeHeader(for: "text/css"), "text/css; charset=utf-8")
+        XCTAssertEqual(EPUBResourceSchemeHandler.contentTypeHeader(for: "image/png"), "image/png")
+    }
 }

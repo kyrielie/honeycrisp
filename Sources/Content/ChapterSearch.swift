@@ -40,6 +40,8 @@ enum ChapterSearch {
 
                 let intersectsHidden = text.hiddenRanges.contains { hidden in
                     NSIntersectionRange(match, hidden).length > 0
+                } || text.speechSkipRanges.contains { skipped in
+                    NSIntersectionRange(match, skipped).length > 0
                 }
                 if intersectsHidden { continue }
 

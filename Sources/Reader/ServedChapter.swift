@@ -1,100 +1,124 @@
 import Foundation
+import SwiftSoup
 
-/// Prepares chapter markup served by `EPUBResourceSchemeHandler` (roadmap M3, contracts C4 and C5).
+/// Prepares chapter markup served by `EPUBResourceSchemeHandler` (roadmap M3/M6, contracts C2, C4, C5, C6).
 ///
-/// Interim and string level: it only inserts a stylesheet link and, when missing, a `lang` attribute.
-/// It never edits the body, so offsets (C2) and `EPUBAnchor.currentLayout` are unaffected. M6 replaces
-/// the string scanning with SwiftSoup. Pure, so it is tested without WebKit.
+/// Decodes bytes with `ChapterDecoder`, parses with `ChapterMarkup`, strips active content across the
+/// full document (both `<head>` and `<body>`), applies L2 `ChapterTransforms` while keeping publisher
+/// stylesheets intact, injects the host stylesheet link and inline user style block at the end of `<head>`,
+/// sets `lang` on `<html>` when absent, and serializes as HTML5 (`prettyPrint(false)`).
 enum ServedChapter {
     /// App resource key (see `EPUBResourceSchemeHandler.appResources`) holding the host stylesheet.
     static let readerStylesheetPath = "__app/reader.css"
 
     /// Absolute path so it resolves under `honeycrisp-epub://book/` from a chapter at any depth.
-    static let readerStylesheetLink = "<link rel=\"stylesheet\" type=\"text/css\" href=\"/\(readerStylesheetPath)\"/>"
+    static let readerStylesheetLink = "<link rel=\"stylesheet\" type=\"text/css\" href=\"/\(readerStylesheetPath)\">"
 
     /// Id of the inline `<style>` that carries the settings-dependent CSS (`ChapterHostCSS.userBlock`).
     /// A cosmetic patch replaces this one element's text, so conditional rules can appear and disappear
     /// without a reload.
     static let userStyleID = "honeycrisp-user"
 
-    /// Returns `data` with the host stylesheet link as the last child of `<head>` (so it is last in the
-    /// cascade), followed by an inline `<style id="honeycrisp-user">` when `userCSS` is given, and `lang`
-    /// on the root element when the book has none. Unchanged when the bytes are not UTF-8, when there is
-    /// no `<html>` element, or when nothing needs inserting. `userCSS` is app-generated; it is refused
-    /// (the link is still inserted) when it contains `<` or `]]>`, since it is written into markup.
+    /// Convenience overload for callers and tests without spine/transform context.
     static func prepare(_ data: Data, language: String?, userCSS: String? = nil) -> Data {
-        guard let text = String(data: data, encoding: .utf8),
-            let rootTag = rootStartTag(in: text)
-        else { return data }
+        prepare(
+            data,
+            fileURL: nil,
+            isFirstSpineItem: false,
+            mediaType: nil,
+            language: language,
+            options: ChapterTransformOptions(harvestStyles: false),
+            userCSS: userCSS
+        )
+    }
 
-        var insertions: [(index: String.Index, text: String)] = []
-        if let language, isSafeLanguage(language), !hasLanguageAttribute(text[rootTag]) {
-            let isSelfClosing = text[rootTag].hasSuffix("/>")
-            let closing = text.index(rootTag.upperBound, offsetBy: isSelfClosing ? -2 : -1)
-            insertions.append((closing, " lang=\"\(language)\""))
+    /// Full L2 chapter preparation for `ChapterHostSurface`.
+    static func prepare(
+        _ data: Data,
+        fileURL: URL?,
+        isFirstSpineItem: Bool,
+        mediaType: String?,
+        language: String?,
+        options: ChapterTransformOptions = ChapterTransformOptions(harvestStyles: false),
+        userCSS: String? = nil
+    ) -> Data {
+        let decoded = ChapterDecoder.decode(data).text
+        let ext = fileURL?.pathExtension ?? "xhtml"
+        let preferredSyntax = ChapterMarkup.syntax(mediaType: mediaType, pathExtension: ext)
+
+        let document: Document
+        if preferredSyntax == .xml, let xmlDoc = try? ChapterMarkup.parse(decoded, syntax: .xml),
+            (try? xmlDoc.select("html").first()) != nil
+        {
+            document = xmlDoc
+        } else if let htmlDoc = try? ChapterMarkup.parse(decoded, syntax: .html) {
+            document = htmlDoc
+        } else {
+            return data
         }
-        if !text.contains("/\(readerStylesheetPath)\"") {
-            let head = readerStylesheetLink + userStyleElement(userCSS)
-            if let headEnd = text.range(
-                of: "</head>", options: .caseInsensitive, range: rootTag.upperBound..<text.endIndex)
-            {
-                insertions.append((headEnd.lowerBound, head))
-            } else if !hasHeadStartTag(in: text, after: rootTag.upperBound) {
-                insertions.append((rootTag.upperBound, "<head>\(head)</head>"))
+
+        do {
+            try ChapterMarkup.removeActiveContent(in: document)
+
+            var hostOptions = options
+            hostOptions.harvestStyles = false
+            if let body = try document.select("body").first() {
+                try ChapterTransforms.apply(
+                    options: hostOptions,
+                    hidePrefaceHeading: isFirstSpineItem,
+                    to: body
+                )
             }
-        }
-        guard !insertions.isEmpty else { return data }
 
-        var result = ""
-        var cursor = text.startIndex
-        for insertion in insertions.sorted(by: { $0.index < $1.index }) {
-            result += text[cursor..<insertion.index]
-            result += insertion.text
-            cursor = insertion.index
-        }
-        result += text[cursor...]
-        return Data(result.utf8)
-    }
+            if let htmlEl = try document.select("html").first() {
+                if let language, isSafeLanguage(language),
+                    !htmlEl.hasAttr("lang"), !htmlEl.hasAttr("xml:lang")
+                {
+                    try htmlEl.attr("lang", language)
+                }
 
-    /// The comment markers keep the CSS valid whether the document is parsed as XML (CDATA) or HTML.
-    private static func userStyleElement(_ css: String?) -> String {
-        guard let css, !css.isEmpty, !css.contains("<"), !css.contains("]]>") else { return "" }
-        return "<style id=\"\(userStyleID)\">/*<![CDATA[*/\n\(css)\n/*]]>*/</style>"
-    }
+                let headEl: Element
+                if let existingHead = try htmlEl.select("head").first() {
+                    headEl = existingHead
+                } else {
+                    headEl = try htmlEl.prependElement("head")
+                }
 
-    /// Range of the root `<html ...>` start tag, found by `<html` followed by whitespace, `>` or `/`.
-    private static func rootStartTag(in text: String) -> Range<String.Index>? {
-        var searchStart = text.startIndex
-        while let open = text.range(of: "<html", options: .caseInsensitive, range: searchStart..<text.endIndex) {
-            let next = open.upperBound
-            if next < text.endIndex, text[next].isWhitespace || text[next] == ">" || text[next] == "/",
-                let close = text[next...].firstIndex(of: ">")
-            {
-                return open.lowerBound..<text.index(after: close)
+                try injectStylesheets(into: headEl, userCSS: userCSS)
             }
-            searchStart = open.upperBound
+
+            _ = document.outputSettings().prettyPrint(pretty: false).syntax(syntax: .html).charset(.utf8)
+            let html = try document.outerHtml()
+            let output = html.lowercased().hasPrefix("<!doctype") ? html : "<!DOCTYPE html>\n" + html
+            return Data(output.utf8)
+        } catch {
+            return data
         }
-        return nil
     }
 
-    /// True when a `<head` start tag exists after the root tag but no `</head>` was found (for example
-    /// `<head/>`); the link is then not inserted rather than creating a second head.
-    private static func hasHeadStartTag(in text: String, after index: String.Index) -> Bool {
-        var searchStart = index
-        while let open = text.range(of: "<head", options: .caseInsensitive, range: searchStart..<text.endIndex) {
-            let next = open.upperBound
-            if next < text.endIndex, text[next].isWhitespace || text[next] == ">" || text[next] == "/" { return true }
-            searchStart = open.upperBound
+    private static func injectStylesheets(into headEl: Element, userCSS: String?) throws {
+        let hasLink = (try headEl.select("link[href='/\(readerStylesheetPath)']").first()) != nil
+        if !hasLink {
+            let link = try headEl.appendElement("link")
+            try link.attr("rel", "stylesheet")
+            try link.attr("type", "text/css")
+            try link.attr("href", "/\(readerStylesheetPath)")
         }
-        return false
+        if let existingUser = try headEl.select("style#\(userStyleID)").first() {
+            try existingUser.remove()
+        }
+        if let safeCSS = safeUserCSS(userCSS) {
+            let style = try headEl.appendElement("style")
+            try style.attr("id", userStyleID)
+            try style.appendChild(DataNode(Array(safeCSS.utf8), []))
+        }
     }
 
-    private static func hasLanguageAttribute(_ tag: Substring) -> Bool {
-        tag.range(of: #"\s(xml:)?lang\s*="#, options: [.regularExpression, .caseInsensitive]) != nil
+    private static func safeUserCSS(_ css: String?) -> String? {
+        guard let css, !css.isEmpty, !css.contains("<"), !css.contains("]]>") else { return nil }
+        return css
     }
 
-    /// `language` comes from `EPUBParser.sanitizedLanguageTag` in production; it is checked again here
-    /// because it is written into markup.
     private static func isSafeLanguage(_ value: String) -> Bool {
         !value.isEmpty && value.unicodeScalars.allSatisfy {
             ($0.value < 128) && (CharacterSet.alphanumerics.contains($0) || $0 == "-")

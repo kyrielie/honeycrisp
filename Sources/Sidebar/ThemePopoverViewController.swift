@@ -1,245 +1,341 @@
-// ThemePopoverViewController.swift
-// Quick Apple-Books-style theme switcher shown from the toolbar theme button.
-//
-// This is a fast path onto the same SettingsManager.shared.currentTheme
-// property that AppDelegate's "Reading > Theme" menu already writes to
-// (see AppDelegate.selectTheme(_:)), so the two stay in sync automatically —
-// there's no separate state to reconcile. The Settings window's Appearance
-// tab still owns editing (colors, fonts, margins). This popover exposes theme
-// selection plus the System/Light/Dark mode, both of which write through
-// SettingsManager.
-
 import AppKit
+import SwiftUI
 
+/// Compact reader appearance popover shown from the toolbar Aa / Theme button.
+/// Hosts a macOS 13 SwiftUI view bound to `SettingsManager.shared` via
+/// `ReaderSettingsObservable`.
 final class ThemePopoverViewController: NSViewController {
-
-    private var rows: [ThemeRowView] = []
-    private var modeControl: NSSegmentedControl?
+    private let model = ReaderSettingsObservable()
 
     override func loadView() {
-        let themes = SettingsManager.shared.themes
-        let rowHeight: CGFloat = 36
-        let headerHeight: CGFloat = 34
-        let modeBlockHeight: CGFloat = 52
-        let container = NSView(
-            frame: NSRect(
-                x: 0, y: 0, width: 220,
-                height: headerHeight + CGFloat(themes.count) * rowHeight + 8 + modeBlockHeight))
-        container.translatesAutoresizingMaskIntoConstraints = false
-
-        let headerLabel = NSTextField(labelWithString: "Theme")
-        headerLabel.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
-        headerLabel.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(headerLabel)
-
-        let sep = NSBox()
-        sep.boxType = .separator
-        sep.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(sep)
-
-        NSLayoutConstraint.activate([
-            headerLabel.topAnchor.constraint(equalTo: container.topAnchor, constant: 10),
-            headerLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
-
-            sep.topAnchor.constraint(equalTo: headerLabel.bottomAnchor, constant: 8),
-            sep.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            sep.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-        ])
-
-        var previousAnchor = sep.bottomAnchor
-        for theme in themes {
-            let row = ThemeRowView(theme: theme) { [weak self] selected in
-                self?.select(selected)
+        let rootView = ReaderAppearancePopoverView(
+            model: model,
+            onOpenAllSettings: { [weak self] in
+                self?.view.window?.performClose(nil)
+                SettingsWindowController.shared.showTab("Appearance")
             }
-            row.translatesAutoresizingMaskIntoConstraints = false
-            container.addSubview(row)
-
-            NSLayoutConstraint.activate([
-                row.topAnchor.constraint(equalTo: previousAnchor),
-                row.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-                row.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-                row.heightAnchor.constraint(equalToConstant: rowHeight),
-            ])
-            previousAnchor = row.bottomAnchor
-            rows.append(row)
-        }
-
-        addModeBlock(to: container, below: previousAnchor)
-
+        )
+        let hosting = NSHostingController(rootView: rootView)
+        addChild(hosting)
+        let container = hosting.view
+        container.frame = NSRect(x: 0, y: 0, width: 316, height: 500)
         self.view = container
-        refreshCheckmarks()
+        preferredContentSize = NSSize(width: 316, height: 500)
+    }
+}
+
+private struct ReaderAppearancePopoverView: View {
+    @ObservedObject var model: ReaderSettingsObservable
+    let onOpenAllSettings: () -> Void
+
+    private static let quickAlignments: [ThemeTextAlignment] = [.book, .left, .justify]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                appearanceSection
+                Divider()
+                typographySection
+                Divider()
+                spacingSection
+                Divider()
+                readingModeSection
+                Divider()
+                footerSection
+            }
+            .padding(14)
+        }
+        .frame(width: 316)
     }
 
-    /// The separator and the appearance segmented control under the theme rows, pinned to the bottom of `container`.
-    private func addModeBlock(to container: NSView, below previousAnchor: NSLayoutYAxisAnchor) {
-        let modeSeparator = NSBox()
-        modeSeparator.boxType = .separator
-        modeSeparator.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(modeSeparator)
+    private var appearanceSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Picker("Appearance", selection: $model.appearanceMode) {
+                ForEach(AppearanceMode.allCases, id: \.self) { mode in
+                    Text(mode.displayName).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
 
-        let modes = AppearanceMode.allCases
-        let modeControl = NSSegmentedControl(
-            labels: modes.map(\.displayName), trackingMode: .selectOne,
-            target: self, action: #selector(modeChanged(_:)))
-        modeControl.controlSize = .small
-        modeControl.selectedSegment = modes.firstIndex(of: SettingsManager.shared.appearanceMode) ?? 0
-        modeControl.setAccessibilityLabel("Appearance")
-        modeControl.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(modeControl)
-        self.modeControl = modeControl
-
-        NSLayoutConstraint.activate([
-            modeSeparator.topAnchor.constraint(equalTo: previousAnchor, constant: 6),
-            modeSeparator.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            modeSeparator.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-
-            modeControl.topAnchor.constraint(equalTo: modeSeparator.bottomAnchor, constant: 10),
-            modeControl.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
-            modeControl.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
-            container.bottomAnchor.constraint(equalTo: modeControl.bottomAnchor, constant: 10),
-        ])
-    }
-
-    override func viewWillAppear() {
-        super.viewWillAppear()
-        refreshCheckmarks()
-        if let index = AppearanceMode.allCases.firstIndex(of: SettingsManager.shared.appearanceMode) {
-            modeControl?.selectedSegment = index
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(model.themes) { theme in
+                        ThemePopoverSwatchButton(
+                            theme: theme,
+                            isSelected: theme.id == model.currentThemeID,
+                            onSelect: { model.currentThemeID = theme.id }
+                        )
+                    }
+                }
+                .padding(.vertical, 2)
+            }
         }
     }
 
-    @objc private func modeChanged(_ sender: NSSegmentedControl) {
-        let modes = AppearanceMode.allCases
-        guard sender.selectedSegment >= 0, sender.selectedSegment < modes.count else { return }
-        SettingsManager.shared.appearanceMode = modes[sender.selectedSegment]
+    private var typographySection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Font")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                Spacer()
+                fontPicker
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    model.fontSizePercent = max(50, model.fontSizePercent - 5)
+                } label: {
+                    Image(systemName: "textformat.size.smaller")
+                        .frame(width: 24, height: 22)
+                }
+                .buttonStyle(.bordered)
+                .disabled(model.fontSizePercent <= 50)
+
+                Slider(
+                    value: Binding(
+                        get: { Double(model.fontSizePercent) },
+                        set: { model.fontSizePercent = Int($0.rounded()) }
+                    ),
+                    in: 50...300,
+                    step: 5
+                )
+
+                Button {
+                    model.fontSizePercent = min(300, model.fontSizePercent + 5)
+                } label: {
+                    Image(systemName: "textformat.size.larger")
+                        .frame(width: 24, height: 22)
+                }
+                .buttonStyle(.bordered)
+                .disabled(model.fontSizePercent >= 300)
+
+                Text("\(model.fontSizePercent)%")
+                    .font(.caption.monospacedDigit())
+                    .foregroundColor(.secondary)
+                    .frame(width: 38, alignment: .trailing)
+            }
+        }
     }
 
-    private func select(_ theme: Theme) {
-        SettingsManager.shared.currentThemeID = theme.id
-        refreshCheckmarks()
+    private var fontPicker: some View {
+        let isPreset = FontPresets.all.contains { $0.cssStack == model.fontFamily }
+        return Picker("Font", selection: $model.fontFamily) {
+            ForEach(FontPresets.all) { preset in
+                Text(preset.label).tag(preset.cssStack)
+            }
+            if !isPreset {
+                Text("Custom").tag(model.fontFamily)
+            }
+        }
+        .labelsHidden()
+        .frame(width: 190)
     }
 
-    private func refreshCheckmarks() {
-        let current = SettingsManager.shared.currentThemeID
-        for row in rows {
-            row.setSelected(row.theme.id == current)
+    private var spacingSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            PopoverSliderRow(
+                title: "Line Height",
+                valueText: SettingsValueFormat.lineHeight(model.lineHeight),
+                value: $model.lineHeight,
+                range: 1.0...2.4,
+                step: 0.1
+            )
+
+            PopoverSliderRow(
+                title: "Paragraph Spacing",
+                valueText: SettingsValueFormat.em(model.paragraphSpacing),
+                value: $model.paragraphSpacing,
+                range: 0.0...2.5,
+                step: 0.1
+            )
+
+            HStack {
+                Text("Alignment")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                Spacer()
+                Picker("Alignment", selection: alignmentBinding) {
+                    ForEach(Self.quickAlignments, id: \.self) { alignment in
+                        Text(shortAlignmentLabel(alignment)).tag(alignment)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 185)
+            }
+
+            Toggle("Custom Paragraph Indent", isOn: $model.isCustomParagraphIndentEnabled)
+                .font(.caption)
+
+            if model.isCustomParagraphIndentEnabled {
+                PopoverSliderRow(
+                    title: "Indent",
+                    valueText: SettingsValueFormat.em(model.paragraphIndentSliderValue),
+                    value: $model.paragraphIndentSliderValue,
+                    range: 0.0...3.0,
+                    step: 0.25
+                )
+            }
+        }
+    }
+
+    private var alignmentBinding: Binding<ThemeTextAlignment> {
+        Binding(
+            get: {
+                Self.quickAlignments.contains(model.textAlignment) ? model.textAlignment : .book
+            },
+            set: { model.textAlignment = $0 }
+        )
+    }
+
+    private func shortAlignmentLabel(_ alignment: ThemeTextAlignment) -> String {
+        switch alignment {
+        case .book: return "Book"
+        case .left: return "Left"
+        case .justify: return "Justify"
+        case .center: return "Center"
+        case .right: return "Right"
+        }
+    }
+
+    private var readingModeSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Layout")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                Spacer()
+                Picker(
+                    "Reading Mode",
+                    selection: Binding(
+                        get: { model.defaultReadingMode },
+                        set: { model.switchReadingMode(to: $0) }
+                    )
+                ) {
+                    Text("Scroll").tag(ReadingMode.scroll)
+                    Text("Paginated").tag(ReadingMode.paginated)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 185)
+            }
+
+            if model.defaultReadingMode == .paginated {
+                HStack {
+                    Text("Columns")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    Picker("Columns", selection: $model.colsPerScreen) {
+                        Text("1").tag(ColsPerScreen.one)
+                        Text("2").tag(ColsPerScreen.two)
+                        Text("3").tag(ColsPerScreen.three)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 140)
+                }
+            }
+        }
+    }
+
+    private var footerSection: some View {
+        HStack {
+            Spacer()
+            Button("All Appearance Settings...") {
+                onOpenAllSettings()
+            }
+            .buttonStyle(.link)
+            .font(.caption)
+            Spacer()
         }
     }
 }
 
-// MARK: - ThemeRowView
+private struct PopoverSliderRow: View {
+    let title: String
+    let valueText: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let step: Double
 
-private final class ThemeRowView: NSView {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text(title)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                Spacer()
+                Text(valueText)
+                    .font(.caption.monospacedDigit())
+                    .foregroundColor(.secondary)
+            }
+            Slider(value: $value, in: range, step: step)
+                .controlSize(.small)
+        }
+    }
+}
 
+private struct ThemePopoverSwatchButton: View {
     let theme: Theme
-    private let onSelect: (Theme) -> Void
+    let isSelected: Bool
+    let onSelect: () -> Void
 
-    private let swatch = ThemeSwatchView()
-    private let label = NSTextField(labelWithString: "")
-    private let checkmark = NSImageView()
-    private let button = NSButton()
+    var body: some View {
+        Button(action: onSelect) {
+            VStack(spacing: 4) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 7)
+                        .fill(ReaderSettingsObservable.swiftUIColor(fromCSS: theme.light.background))
+                    DiagonalHalfTriangle()
+                        .fill(ReaderSettingsObservable.swiftUIColor(fromCSS: theme.dark.background))
+                        .clipShape(RoundedRectangle(cornerRadius: 7))
+                    HStack(spacing: 1) {
+                        Text("A")
+                            .foregroundColor(ReaderSettingsObservable.swiftUIColor(fromCSS: theme.light.text))
+                        Text("a")
+                            .foregroundColor(ReaderSettingsObservable.swiftUIColor(fromCSS: theme.dark.text))
+                    }
+                    .font(previewFont)
+                }
+                .frame(width: 58, height: 38)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7)
+                        .stroke(
+                            isSelected ? Color.accentColor : Color(nsColor: .separatorColor),
+                            lineWidth: isSelected ? 2.5 : 1
+                        )
+                )
 
-    init(theme: Theme, onSelect: @escaping (Theme) -> Void) {
-        self.theme = theme
-        self.onSelect = onSelect
-        super.init(frame: .zero)
-        setup()
+                Text(theme.name)
+                    .font(.system(size: 10))
+                    .foregroundColor(.primary)
+                    .lineLimit(1)
+                    .frame(width: 60)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(theme.name)
     }
 
-    required init?(coder: NSCoder) { fatalError() }
-
-    private func setup() {
-        swatch.theme = theme
-        swatch.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(swatch)
-
-        label.stringValue = theme.name
-        label.font = NSFont.systemFont(ofSize: 13)
-        label.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(label)
-
-        checkmark.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)
-        checkmark.contentTintColor = .controlAccentColor
-        checkmark.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(checkmark)
-
-        button.title = ""
-        button.isBordered = false
-        button.bezelStyle = .inline
-        button.target = self
-        button.action = #selector(tapped)
-        button.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(button)
-
-        NSLayoutConstraint.activate([
-            swatch.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-            swatch.centerYAnchor.constraint(equalTo: centerYAnchor),
-            swatch.widthAnchor.constraint(equalToConstant: 16),
-            swatch.heightAnchor.constraint(equalToConstant: 16),
-
-            label.leadingAnchor.constraint(equalTo: swatch.trailingAnchor, constant: 10),
-            label.centerYAnchor.constraint(equalTo: centerYAnchor),
-
-            checkmark.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
-            checkmark.centerYAnchor.constraint(equalTo: centerYAnchor),
-            checkmark.widthAnchor.constraint(equalToConstant: 14),
-            checkmark.heightAnchor.constraint(equalToConstant: 14),
-
-            button.topAnchor.constraint(equalTo: topAnchor),
-            button.leadingAnchor.constraint(equalTo: leadingAnchor),
-            button.trailingAnchor.constraint(equalTo: trailingAnchor),
-            button.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
-    }
-
-    func setSelected(_ selected: Bool) {
-        checkmark.isHidden = !selected
-    }
-
-    @objc private func tapped() {
-        onSelect(theme)
+    private var previewFont: Font {
+        let name = ReaderSettingsObservable.previewFontName(for: theme.fontFamily)
+        if !name.isEmpty, NSFont(name: name, size: 17) != nil {
+            return .custom(name, size: 17)
+        }
+        return .system(size: 17, weight: .medium)
     }
 }
 
-// MARK: - ThemeSwatchView
-
-/// 16pt rounded chip split diagonally into the theme's light and dark backgrounds. Drawn in
-/// `draw(_:)`, so the border color re-resolves when the effective appearance changes.
-private final class ThemeSwatchView: NSView {
-    var theme: Theme? { didSet { needsDisplay = true } }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let theme else { return }
-        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let path = NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8)
-        NSGraphicsContext.saveGraphicsState()
-        path.addClip()
-        (NSColor(hexString: theme.light.background) ?? .windowBackgroundColor).setFill()
-        rect.fill()
-        let darkHalf = NSBezierPath()
-        darkHalf.move(to: NSPoint(x: rect.maxX, y: rect.maxY))
-        darkHalf.line(to: NSPoint(x: rect.maxX, y: rect.minY))
-        darkHalf.line(to: NSPoint(x: rect.minX, y: rect.minY))
-        darkHalf.close()
-        (NSColor(hexString: theme.dark.background) ?? .windowBackgroundColor).setFill()
-        darkHalf.fill()
-        NSGraphicsContext.restoreGraphicsState()
-        NSColor.separatorColor.setStroke()
-        path.lineWidth = 1
-        path.stroke()
-    }
-}
-
-// MARK: - NSColor(hex)
-
-private extension NSColor {
-    convenience init?(hexString: String) {
-        var hex = hexString.trimmingCharacters(in: .whitespacesAndNewlines)
-        hex = hex.replacingOccurrences(of: "#", with: "")
-        guard hex.count == 6, let value = UInt32(hex, radix: 16) else { return nil }
-        let r = CGFloat((value >> 16) & 0xFF) / 255
-        let g = CGFloat((value >> 8) & 0xFF) / 255
-        let b = CGFloat(value & 0xFF) / 255
-        self.init(calibratedRed: r, green: g, blue: b, alpha: 1)
+private struct DiagonalHalfTriangle: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.closeSubpath()
+        return path
     }
 }

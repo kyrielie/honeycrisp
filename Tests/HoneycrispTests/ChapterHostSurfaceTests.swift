@@ -26,12 +26,12 @@ final class ChapterHostSurfaceTests: XCTestCase {
 
     // MARK: Pure
 
-    func testFlagIsOnlyEnabledByExactlyOne() {
-        let key = ChapterHostFlag.environmentKey
-        XCTAssertFalse(ChapterHostFlag.isEnabled(environment: [:]))
-        XCTAssertTrue(ChapterHostFlag.isEnabled(environment: [key: "1"]))
+    func testFlagDefaultsToChapterHostUnlessLegacyFlowIsOne() {
+        let legacyKey = ChapterHostFlag.legacyEnvironmentKey
+        XCTAssertTrue(ChapterHostFlag.isEnabled(environment: [:]))
+        XCTAssertFalse(ChapterHostFlag.isEnabled(environment: [legacyKey: "1"]))
         for other in ["0", "true", "yes", "", "11"] {
-            XCTAssertFalse(ChapterHostFlag.isEnabled(environment: [key: other]), other)
+            XCTAssertTrue(ChapterHostFlag.isEnabled(environment: [legacyKey: other]), other)
         }
     }
 
@@ -95,8 +95,9 @@ final class ChapterHostSurfaceTests: XCTestCase {
         let stylesheet = try XCTUnwrap(surface.schemeHandler.appResources[ServedChapter.readerStylesheetPath])
         XCTAssertTrue(String(decoding: stylesheet, as: UTF8.self).hasPrefix("@layer app-reset {"))
         let transform = try XCTUnwrap(surface.schemeHandler.transform)
-        let output = String(decoding: transform(Data("<html><head></head><body></body></html>".utf8)), as: UTF8.self)
-        XCTAssertTrue(output.contains(ServedChapter.readerStylesheetLink))
+        let sampleURL = URL(fileURLWithPath: "/tmp/chapter.xhtml")
+        let output = String(decoding: transform(Data("<html><head></head><body></body></html>".utf8), sampleURL), as: UTF8.self)
+        XCTAssertTrue(output.contains("href=\"/\(ServedChapter.readerStylesheetPath)\""))
         XCTAssertTrue(output.contains("<style id=\"honeycrisp-user\">"))
         XCTAssertTrue(output.contains("--reader-bg: #ffffff;"))
         XCTAssertTrue(output.contains("lang=\"en\""))
@@ -146,13 +147,14 @@ final class ChapterHostSurfaceTests: XCTestCase {
         let package = try makePackage()
         surface.attach(package: package, cosmetics: .chapterHostFixture)
 
-        // Positive control: the same handler and chapter with content JavaScript on runs the author script.
+        // Defense in depth (L2 + C6): ServedChapter strips <script> before WebKit sees the HTML, so even
+        // a permissive configuration never executes author scripts.
         let permissive = WKWebViewConfiguration()
         permissive.setURLSchemeHandler(surface.schemeHandler, forURLScheme: EPUBResourceSchemeHandler.scheme)
         let controlView = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: permissive)
         try await load(package, with: surface, into: controlView)
         let controlType = try await string(controlView, "typeof window.__author")
-        XCTAssertEqual(controlType, "number", "without the flag's configuration the author script is observable")
+        XCTAssertEqual(controlType, "undefined", "L2 pipeline strips author scripts even with JS enabled")
 
         let guarded = WKWebViewConfiguration()
         surface.install(into: guarded)

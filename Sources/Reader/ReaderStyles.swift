@@ -69,20 +69,23 @@ enum ReaderStyles {
         let marginHInt = Int(marginH.rounded())
         let availableWidth = vw - 2 * marginHInt
 
-        var colGap = max(1, Int((marginH * 2).rounded()))
+        // Keep horizontal padding off `html` and on `body` instead (ported from Ambrosia):
+        // WebKit drops `html`'s trailing `padding-right` from `scrollWidth` once columns overflow,
+        // clamping the final column `marginHInt` px short.
+        let colGap: Int
         let colWidth: Int
         if cols <= 1 {
-            colWidth = availableWidth
+            colGap = 0
+            colWidth = vw
         } else {
-            let raw = availableWidth + colGap
-            let overhang = raw % cols
-            if overhang != 0 { colGap += cols - overhang }
-            colWidth = (availableWidth + colGap) / cols - colGap
+            let overhang = vw % cols
+            colGap = overhang
+            colWidth = (vw - overhang) / cols
         }
 
         let capSingleColumn = cols <= 1 && maxWidth < CGFloat(availableWidth)
         let bodyWidthCSS = capSingleColumn
-            ? "max-width: \(Int(maxWidth))px !important; margin: 0 auto !important;"
+            ? "max-width: \(Int(maxWidth) + 2 * marginHInt)px !important; margin: 0 auto !important;"
             : "max-width: none !important; margin: 0 !important;"
 
         return """
@@ -94,8 +97,8 @@ enum ReaderStyles {
             max-height: \(vh)px !important;
             min-width: \(vw)px !important;
             min-height: \(vh)px !important;
-            padding-left: \(marginHInt)px !important;
-            padding-right: \(marginHInt)px !important;
+            padding-left: 0px !important;
+            padding-right: 0px !important;
             padding-top: \(Int(marginV))px !important;
             padding-bottom: \(Int(marginV))px !important;
             column-width: \(colWidth)px !important;
@@ -110,6 +113,7 @@ enum ReaderStyles {
         body {
             width: 100% !important;
             \(bodyWidthCSS)
+            padding: 0 \(marginHInt)px !important;
             height: auto !important;
             overflow: visible !important;
             box-sizing: border-box !important;

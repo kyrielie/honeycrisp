@@ -1,9 +1,9 @@
 name: Tests
 
+# Manual only: GitHub-hosted macOS runners are limited, so pushes and pull
+# requests must not queue a macOS job. Run tests locally with ./test.sh.
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read

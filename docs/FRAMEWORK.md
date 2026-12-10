@@ -128,7 +128,7 @@ specific and wins, so centered verse and titles survive. Verify in a rendered fi
 relying on it. Owned properties that must win (font family, color) use `!important` and `revert`
 on descendants.
 
-In the chapter host each chapter is its own document, so book class names cannot collide across chapters (see C5). In the flow surface chapters share one document and the book's stylesheets are not loaded: L2 harvests a whitelist of simple rules into inline attributes (roadmap R21: `display:none` as `hidden`, italic, bold, underline, line-through, centered or right alignment, monospace) and namespaces ids as `hc-r{N}-{id}`. Geometry is never harvested.
+In `ChapterHostSurface` (target sole flowing surface, amended R20), each chapter is its own document, so book stylesheets stay intact and class names cannot collide across chapters (see C5). While `FlowSurface` remains temporarily during the Pass 1 to 6a migration, L2 harvests a whitelist of simple rules into inline attributes (legacy R21, retired in Pass 6b) and namespaces ids as `hc-r{N}-{id}`. Geometry is never harvested.
 
 ### C5. Flowing surface
 
@@ -142,9 +142,9 @@ Properties every implementation provides:
 - Cosmetic settings patch live without reload; structural settings re-render and restore the `Locator` (C8).
 - Bounded cost. The flow surface's cost grows with book size and is gated by roadmap M4a against the 2.2.1 figures and the owner's largest book. The chapter host's memory is bounded by its window (roadmap M3, M4).
 
-`FlowSurface` (default, roadmap M4a): continuous flow (`__app/flow.html`) or single-chapter paginated documents (`__app/paged.html`) with `<section class="hc-chapter" data-resource="{N}">`, served by the scheme handler, content JavaScript off, app scripts in the client world (`WKContentWorld.defaultClient`). Ids are namespaced `hc-r{N}-{id}` and internal links are rewritten through a path-to-resource table. The book's styles are not loaded (C4, R21).
+`ChapterHostSurface` (target sole flowing surface, amended R20): the current chapter plus neighbors as isolated documents, one iframe per chapter inside a shell document in scroll mode (and single-chapter document in paged mode), mounted near the viewport and evicted when far, sanitized through the full L2 pipeline in `ServedChapter` with publisher stylesheets intact and strict CSP. Receives full M5 feature parity across Passes 1 to 5, becomes default in Pass 6a, and replaces `FlowSurface` in Pass 6b.
 
-`ChapterHostSurface` (built in roadmap M3 and M4; frozen, behind `HONEYCRISP_CHAPTER_HOST=1`; snapshot branch `chapter-engine`): the current chapter plus neighbors as isolated documents, one iframe per chapter inside a shell document, mounted near the viewport and evicted when far, XHTML chapters loaded as XML, the book's own styles kept. It has no history, search, speech, bookmarks, TOC jumps or links until a decision makes it selectable (R20).
+`FlowSurface` (legacy default during Pass 1 to 6a migration, retired in Pass 6b): merged continuous flow (`__app/flow.html`) or single-chapter paginated documents (`__app/paged.html`) with `<section class="hc-chapter" data-resource="{N}">` and legacy R21 style harvesting.
 
 ### C6. Trust boundary
 

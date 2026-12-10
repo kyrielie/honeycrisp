@@ -169,4 +169,20 @@ final class ChapterSearchTests: XCTestCase {
         XCTAssertTrue(EPUBParser().searchResults(for: "", in: package).isEmpty)
         XCTAssertTrue(EPUBParser().searchResults(for: "   \n\t  ", in: package).isEmpty)
     }
+
+    func testSearchSkipsCSSInsideBodyStyleElement() throws {
+        let chapter = """
+            <html xmlns="http://www.w3.org/1999/xhtml"><body>
+                <style>.magicword { font-style: italic; }</style>
+                <p>Ordinary paragraph text.</p>
+            </body></html>
+            """
+        let package = try makePackage(chapters: [chapter])
+        let results = ChapterSearch.searchResults(
+            for: "magicword",
+            in: package,
+            options: ChapterTransformOptions(harvestStyles: false)
+        )
+        XCTAssertTrue(results.isEmpty, "CSS inside body <style> tags must not produce search hits")
+    }
 }

@@ -116,8 +116,7 @@ honeycrisp.xml
 samples/*
 features.txt
 
-# Local test-result tooling (results.sh and its output; the zip is covered by *.zip)
-results.sh
+# Local test-result output (results.sh is tracked; zips are covered by *.zip)
 testresults.txt
 testresults-out/
 docs/plans/
@@ -143,3 +142,11 @@ scratch/
 *.html.dump
 *.json.dump
 docs/mockups/scratch/
+
+# Release artifacts and local patch files
+dist/
+*.dmg
+*.dmg.sha256
+*.diff
+*.patch
+/patches/

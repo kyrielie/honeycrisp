@@ -9,9 +9,9 @@ final class FlowingSurfaceTests: XCTestCase {
         let surface: FlowingSurface = host
 
         XCTAssertEqual(surface.pagerContentWorld, .defaultClient)
-        XCTAssertFalse(surface.supportsBookmarks)
-        XCTAssertFalse(surface.persistsProgress)
-        XCTAssertFalse(surface.persistsPosition)
+        XCTAssertTrue(surface.supportsBookmarks)
+        XCTAssertTrue(surface.persistsProgress)
+        XCTAssertTrue(surface.persistsPosition)
         XCTAssertTrue(surface.requiresEngineReadyForSpineNavigation)
         XCTAssertTrue(surface.managesScrollWindow)
         XCTAssertTrue(surface.managesPagedChapter)
@@ -50,6 +50,6 @@ final class FlowingSurfaceTests: XCTestCase {
         let surface: FlowingSurface = host
 
         let handled = surface.didFinishNavigation(in: WKWebView(), paginationEngine: nil, colsPerScreen: .one)
-        XCTAssertTrue(handled)
+        XCTAssertFalse(handled)
     }
 }

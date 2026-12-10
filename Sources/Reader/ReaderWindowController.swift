@@ -134,7 +134,8 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         readerViewController.stopSpeech()
         readerViewController.stopAutoScroll()
-        readerViewController.flushPositionSave()
+        readerViewController.flushPositionSaveSync()
+        readerViewController.teardownWebView()
         ReaderWindowController.openWindows.removeAll { $0 === self }
     }
 

@@ -150,7 +150,14 @@ final class FlowSpeechHighlightTests: XCTestCase {
         <html>
         <head>
           <meta charset=\"utf-8\">
-          <style id=\"honeycrisp-vars\">:root { --reader-speech-sentence: rgba(0, 104, 218, 0.2); --reader-speech-word: rgba(0, 104, 218, 0.4); --reader-hit-bg: #FFEE58; --reader-hit-text: #000000; --reader-hit-active-bg: Highlight; --reader-hit-active-text: HighlightText; }</style>
+          <style id=\"honeycrisp-vars\">
+            :root {
+              --reader-speech-sentence: rgba(0, 104, 218, 0.2);
+              --reader-speech-word: rgba(0, 104, 218, 0.4);
+              --reader-hit-bg: #FFEE58; --reader-hit-text: #000000;
+              --reader-hit-active-bg: Highlight; --reader-hit-active-text: HighlightText;
+            }
+          </style>
           \(readerCSSBlock)
         </head>
         <body>

@@ -40,8 +40,8 @@ final class FlowSurface: FlowingSurface {
     var onPageAction: ((Bool) -> Void)?
     var onPositionUpdate: ((Int?, Int?) -> Void)?
 
-    init(schemeHandler: EPUBResourceSchemeHandler = EPUBResourceSchemeHandler(rootFolder: URL(fileURLWithPath: "/"))) {
-        self.schemeHandler = schemeHandler
+    init(schemeHandler: EPUBResourceSchemeHandler? = nil) {
+        self.schemeHandler = schemeHandler ?? EPUBResourceSchemeHandler(rootFolder: URL(fileURLWithPath: "/"))
         self.schemeHandler.responseHeaders["Content-Security-Policy"] = Self.defaultCSP
     }
 

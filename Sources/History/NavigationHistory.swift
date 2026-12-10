@@ -4,10 +4,12 @@ import Foundation
 struct NavigationLocation: Equatable, Codable {
     let resource: Int
     let offset: Int
+    let column: Int?
 
-    init(resource: Int, offset: Int = 0) {
+    init(resource: Int, offset: Int = 0, column: Int? = nil) {
         self.resource = max(0, resource)
         self.offset = max(0, offset)
+        self.column = column.map { max(0, $0) }
     }
 }
 

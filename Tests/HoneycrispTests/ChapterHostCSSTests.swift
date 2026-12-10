@@ -54,7 +54,18 @@ final class ChapterHostCSSTests: XCTestCase {
         var cosmetics = ReaderCosmeticSettings.chapterHostFixture
         XCTAssertFalse(ChapterHostCSS.userBlock(cosmetics).contains("p { text-indent"))
         cosmetics.paragraphIndent = 1.5
-        XCTAssertTrue(ChapterHostCSS.userBlock(cosmetics).contains("p { text-indent: var(--reader-paragraph-indent); }"))
+        XCTAssertTrue(
+            ChapterHostCSS.userBlock(cosmetics).contains("p { text-indent: var(--reader-paragraph-indent) !important; }"))
+    }
+
+    func testRemoveParagraphIndentsZeroesIndentWhenBookDefault() {
+        var cosmetics = ReaderCosmeticSettings.chapterHostFixture
+        let stripped = ChapterHostCSS.userBlock(cosmetics, removeParagraphIndents: true)
+        XCTAssertTrue(stripped.contains("p { text-indent: 0 !important; }"))
+        cosmetics.paragraphIndent = 1.25
+        let explicit = ChapterHostCSS.userBlock(cosmetics, removeParagraphIndents: true)
+        XCTAssertTrue(explicit.contains("p { text-indent: var(--reader-paragraph-indent) !important; }"))
+        XCTAssertFalse(explicit.contains("p { text-indent: 0 !important; }"))
     }
 
     func testStaticStylesheetNeverTouchesPropertiesTheBookOwns() {

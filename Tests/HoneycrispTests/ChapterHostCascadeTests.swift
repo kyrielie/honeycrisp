@@ -70,8 +70,16 @@ final class ChapterHostCascadeTests: XCTestCase {
         cosmetics.paragraphIndent = 2
         let webView = try await loadChapter(cosmetics: cosmetics)
         let indent = try await computed(webView, "plain", "text-indent")
-        // 2em of the 17.6px body text (1.1rem of 16px).
+        let classed = try await computed(webView, "calibre", "text-indent")
+        // 2em of the 17.6px body text (1.1rem of 16px), beating both plain and classed book paragraphs.
         XCTAssertEqual(try XCTUnwrap(Self.pixels(indent)), 35.2, accuracy: 0.1)
+        XCTAssertEqual(try XCTUnwrap(Self.pixels(classed)), 35.2, accuracy: 0.1)
+    }
+
+    func testRemoveParagraphIndentsOverridesClassedBookIndent() async throws {
+        let webView = try await loadChapter(removeParagraphIndents: true)
+        let classed = try await computed(webView, "calibre", "text-indent")
+        XCTAssertEqual(try XCTUnwrap(Self.pixels(classed)), 0, accuracy: 0.1)
     }
 
     func testUserFontFamilyColorSizeAndLineHeightBeatBookRules() async throws {
@@ -140,12 +148,13 @@ final class ChapterHostCascadeTests: XCTestCase {
     // MARK: Harness
 
     private func loadChapter(
-        cosmetics: ReaderCosmeticSettings = .chapterHostFixture
+        cosmetics: ReaderCosmeticSettings = .chapterHostFixture,
+        removeParagraphIndents: Bool = false
     ) async throws -> WKWebView {
         handler = EPUBResourceSchemeHandler(rootFolder: root)
         handler.appResources[ServedChapter.readerStylesheetPath] = Data(ChapterHostCSS.stylesheet.utf8)
-        let userCSS = ChapterHostCSS.userBlock(cosmetics)
-        handler.transform = { ServedChapter.prepare($0, language: "en", userCSS: userCSS) }
+        let userCSS = ChapterHostCSS.userBlock(cosmetics, removeParagraphIndents: removeParagraphIndents)
+        handler.transform = { data, _ in ServedChapter.prepare(data, language: "en", userCSS: userCSS) }
 
         let configuration = WKWebViewConfiguration()
         configuration.setURLSchemeHandler(handler, forURLScheme: EPUBResourceSchemeHandler.scheme)
@@ -181,6 +190,7 @@ final class ChapterHostCascadeTests: XCTestCase {
         body { font-size: 12px; margin: 40px; background: #eeeeee; color: #222222; }
         p { font-family: Garamond, serif; color: #336699; line-height: 1; margin: 0; text-indent: 20px; text-align: left; }
         .verse { text-align: center; }
+        p.calibre1 { text-indent: 28px; }
         .i { font-style: italic; }
         .sc { font-variant: small-caps; }
         .ul { text-decoration: underline; }
@@ -196,6 +206,7 @@ final class ChapterHostCascadeTests: XCTestCase {
         <body>
         <p id="plain">Plain paragraph</p>
         <p class="verse" id="verse">Verse line</p>
+        <p class="calibre1" id="calibre">Classed indented paragraph</p>
         <p><span class="i" id="it">italic</span> <span class="sc" id="sc">small</span> <span class="ul" id="ul">under</span></p>
         <p><b id="b">bold</b> <span class="bold" id="boldclass">bold class</span></p>
         <p><a id="link" href="#x">link</a></p>

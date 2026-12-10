@@ -51,7 +51,7 @@ final class ChapterHostPagedTests: XCTestCase {
     func testPagedBlockAndBootstrapCarryNumbersOnly() {
         let block = ChapterHostCSS.pagedBlock(columnCSS: ChapterHostPagedGeometry.harnessFixture.columnCSS)
         XCTAssertTrue(block.contains("column-width:"))
-        XCTAssertTrue(block.contains("body { padding: 0 !important; }"))
+        XCTAssertTrue(block.contains("body { padding-top: 0 !important; padding-bottom: 0 !important; }"))
         XCTAssertTrue(block.contains("html { visibility: hidden; }"))
         let script = ChapterHostCSS.pagerBootstrap(cols: .two, restore: .characterOffset(42))
         XCTAssertTrue(script.contains("window.qlSetup(2);"))
@@ -82,10 +82,12 @@ final class ChapterHostPagedTests: XCTestCase {
             })()
             """)
         let decoded = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(report.utf8)) as? [String: Any])
-        XCTAssertEqual(decoded["columnWidth"] as? Double ?? 0, 752, accuracy: 1, "800 minus two 24 px margins")
+        XCTAssertEqual(decoded["columnWidth"] as? Double ?? 0, 800, accuracy: 1, "full viewport width; body holds horizontal padding")
         XCTAssertEqual(decoded["width"] as? Double ?? 0, 800, accuracy: 1, "the root is the viewport wide")
-        XCTAssertEqual(decoded["maxWidth"] as? String, "700px", "bodyWidthCSS beats the host stylesheet's variable")
-        XCTAssertEqual(decoded["padLeft"] as? Double, 0)
+        XCTAssertEqual(
+            decoded["maxWidth"] as? String, "748px",
+            "bodyWidthCSS adds 2*paddingH (48px) under border-box so inner text width stays 700px")
+        XCTAssertEqual(decoded["padLeft"] as? Double ?? 0, 24, accuracy: 1)
         XCTAssertEqual(decoded["padTop"] as? Double, 0)
     }
 
@@ -204,7 +206,7 @@ final class ChapterHostPagedTests: XCTestCase {
         let after = try await metrics(harness).columns
         XCTAssertGreaterThan(after, before, "larger text needs more columns")
         let width = try await harness.evaluate("parseFloat(getComputedStyle(document.documentElement).columnWidth)")
-        XCTAssertEqual(Double(width) ?? 0, 752, accuracy: 1, "the column geometry survived the patch")
+        XCTAssertEqual(Double(width) ?? 0, 800, accuracy: 1, "the column geometry survived the patch")
         let css = try await harness.evaluate("document.getElementById('honeycrisp-user').textContent")
         XCTAssertTrue(css.contains("Honeycrisp paginated layout"), "the user block still carries the paged block")
     }

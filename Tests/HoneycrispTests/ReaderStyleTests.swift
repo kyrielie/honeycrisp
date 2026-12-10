@@ -122,4 +122,32 @@ final class ReaderStyleTests: XCTestCase {
             boldWeight: boldWeight
         )
     }
+
+    func testPaginatedColumnCSSZeroesHTMLHorizontalPaddingAndPadsBody() {
+        let css = ReaderStyles.paginatedColumnCSS(
+            viewportWidth: 900,
+            viewportHeight: 700,
+            colsPerScreen: .one,
+            marginH: 32,
+            marginV: 24,
+            maxWidth: 680
+        )
+        XCTAssertTrue(css.contains("padding-left: 0px !important;"))
+        XCTAssertTrue(css.contains("padding-right: 0px !important;"))
+        XCTAssertTrue(css.contains("column-width: 900px !important;"))
+        XCTAssertTrue(css.contains("column-gap: 0px !important;"))
+        XCTAssertTrue(css.contains("padding: 0 32px !important;"))
+
+        let pagedBlock = ChapterHostCSS.pagedBlock(columnCSS: css)
+        XCTAssertFalse(pagedBlock.contains("body { padding: 0 !important; }"))
+        XCTAssertTrue(pagedBlock.contains("body { padding-top: 0 !important; padding-bottom: 0 !important; }"))
+    }
+
+    func testChapterHostUserBlockIncludesImageVisibilityCSSWhenHidden() {
+        let cosmetics = makeCosmetics()
+        let shown = ChapterHostCSS.userBlock(cosmetics, hideImages: false)
+        let hidden = ChapterHostCSS.userBlock(cosmetics, hideImages: true)
+        XCTAssertFalse(shown.contains("display: none"))
+        XCTAssertTrue(hidden.contains("display: none"))
+    }
 }

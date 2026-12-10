@@ -1,15 +1,16 @@
 import Foundation
 import WebKit
 
-/// Gate for the chapter host spike (roadmap M3). Off unless the process environment has
-/// `HONEYCRISP_CHAPTER_HOST=1` (set it in the Xcode scheme). Deliberately not a persisted setting.
+/// Surface selection flag (Pass 6a). `ChapterHostSurface` is the default flowing surface; set
+/// `HONEYCRISP_LEGACY_FLOW=1` in the process environment to fall back to `FlowSurface` during verification.
 enum ChapterHostFlag {
     static let environmentKey = "HONEYCRISP_CHAPTER_HOST"
+    static let legacyEnvironmentKey = "HONEYCRISP_LEGACY_FLOW"
 
     static var isEnabled: Bool { isEnabled(environment: ProcessInfo.processInfo.environment) }
 
     static func isEnabled(environment: [String: String]) -> Bool {
-        environment[environmentKey] == "1"
+        environment[legacyEnvironmentKey] != "1"
     }
 }
 
@@ -34,9 +35,13 @@ final class ChapterHostSurface {
 
     let schemeHandler: EPUBResourceSchemeHandler
 
+    /// Strict Content-Security-Policy applied to all `ChapterHostSurface` responses (C6).
+    static let defaultCSP = FlowSurface.defaultCSP
+
     init() {
         // Placeholder root: the web view is built before any book is open. `attach` points it at the book.
         schemeHandler = EPUBResourceSchemeHandler(rootFolder: FileManager.default.temporaryDirectory)
+        schemeHandler.responseHeaders["Content-Security-Policy"] = Self.defaultCSP
     }
 
     /// Client-world message handler the shell script posts the reading position to (see `ChapterHostScript`).
@@ -87,14 +92,28 @@ final class ChapterHostSurface {
     /// In-memory pending restore target for chapter host navigation or structural reloads.
     var pendingRestore: Restore?
 
-    /// Decodes one `hostPosition` message (a JSON string of four integers); anything else is ignored.
+    /// Last reported scroll fraction within the current chapter (0...1), updated by `receivePosition`.
+    private(set) var lastReportedFraction: Double = 0
+
+    /// Decodes one `hostPosition` message (JSON string with integer position fields and optional fraction).
     func receivePosition(_ body: Any) {
         guard let json = body as? String,
-            let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Int],
-            let resource = object["resource"], let offset = object["offset"],
-            let page = object["chapterPage"], let pages = object["chapterPages"],
-            resource >= 0, offset >= 0, pages >= 1, (1...pages).contains(page)
+            let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
+            let resourceNum = object["resource"] as? NSNumber,
+            let offsetNum = object["offset"] as? NSNumber,
+            let pageNum = object["chapterPage"] as? NSNumber,
+            let pagesNum = object["chapterPages"] as? NSNumber
         else { return }
+        let resource = resourceNum.intValue
+        let offset = offsetNum.intValue
+        let page = pageNum.intValue
+        let pages = pagesNum.intValue
+        guard resource >= 0, offset >= 0, pages >= 1, (1...pages).contains(page) else { return }
+        if let fracNum = object["fraction"] as? NSNumber {
+            lastReportedFraction = min(max(0.0, fracNum.doubleValue), 1.0)
+        } else {
+            lastReportedFraction = pages > 1 ? Double(page - 1) / Double(pages - 1) : 0.0
+        }
         onPositionChange?(Position(resource: resource, offset: offset), page, pages)
     }
 
@@ -131,23 +150,58 @@ final class ChapterHostSurface {
 
     /// Points the handler at the book and installs the stylesheet and the markup transform for the
     /// given settings. Call again after a structural change; chapters already loaded keep their CSS.
-    func attach(package: EPUBPackage, cosmetics: ReaderCosmeticSettings) {
+    func attach(
+        package: EPUBPackage,
+        cosmetics: ReaderCosmeticSettings,
+        options: ChapterTransformOptions = ChapterTransformOptions(harvestStyles: false),
+        hideImages: Bool = false
+    ) {
         schemeHandler.rootFolder = package.rootFolder
         schemeHandler.appResources[ServedChapter.readerStylesheetPath] = Data(ChapterHostCSS.stylesheet.utf8)
         servedLanguage = package.language
+        servedOptions = options
+        servedHideImages = hideImages
+        servedFirstSpineURL = package.spineURLs.first?.resolvingSymlinksInPath().standardizedFileURL
+        var mediaTypes: [URL: String] = [:]
+        for (index, url) in package.spineURLs.enumerated() where package.spine.indices.contains(index) {
+            if let mediaType = package.manifest[package.spine[index].manifestID]?.mediaType {
+                mediaTypes[url.resolvingSymlinksInPath().standardizedFileURL] = mediaType
+            }
+        }
+        servedMediaTypesByURL = mediaTypes
         updateServedCosmetics(cosmetics)
     }
 
     /// Root `lang` for chapters that have none, from the attached package.
     private var servedLanguage: String?
+    private var servedOptions = ChapterTransformOptions(harvestStyles: false)
+    private var servedHideImages = false
+    private var servedFirstSpineURL: URL?
+    private var servedMediaTypesByURL: [URL: String] = [:]
 
     /// Chapters served from now on carry `cosmetics` in their inline user block. Chapters already
     /// mounted are not touched; `applyCosmetics` patches those. Main thread only, like `attach`.
     func updateServedCosmetics(_ cosmetics: ReaderCosmeticSettings) {
         servedCosmetics = cosmetics
         let language = servedLanguage
+        let options = servedOptions
+        let firstSpineURL = servedFirstSpineURL
+        let mediaTypes = servedMediaTypesByURL
         let userCSS = userCSS(for: cosmetics)
-        schemeHandler.transform = { ServedChapter.prepare($0, language: language, userCSS: userCSS) }
+        schemeHandler.transform = { raw, fileURL in
+            let normalized = fileURL.resolvingSymlinksInPath().standardizedFileURL
+            let isFirst = (firstSpineURL == normalized)
+            let mediaType = mediaTypes[normalized]
+            return ServedChapter.prepare(
+                raw,
+                fileURL: fileURL,
+                isFirstSpineItem: isFirst,
+                mediaType: mediaType,
+                language: language,
+                options: options,
+                userCSS: userCSS
+            )
+        }
     }
 
     private var servedCosmetics: ReaderCosmeticSettings?
@@ -155,7 +209,12 @@ final class ChapterHostSurface {
     /// The user block, plus the column CSS while a chapter is presented paged (C4/C8: geometry is part of the
     /// user layer, so a cosmetic patch must not drop it).
     private func userCSS(for cosmetics: ReaderCosmeticSettings) -> String {
-        var css = ChapterHostCSS.userBlock(cosmetics)
+        var css = ChapterHostCSS.userBlock(
+            cosmetics,
+            hideImages: servedHideImages,
+            styleAO3Preface: servedOptions.styleAO3Preface,
+            removeParagraphIndents: servedOptions.removeParagraphIndents
+        )
         if case .paged(let geometry) = presentation { css += "\n" + ChapterHostCSS.pagedBlock(columnCSS: geometry.columnCSS) }
         return css
     }
@@ -196,7 +255,8 @@ final class ChapterHostSurface {
         }
         let result = try await webView.callAsyncJavaScript(
             "return window.honeycrispHost ? window.honeycrispHost.applyUserCSS(css) : 0;",
-            arguments: ["css": ChapterHostCSS.userBlock(cosmetics)], in: nil, contentWorld: .defaultClient)
+            arguments: ["css": ChapterHostCSS.userBlock(cosmetics, hideImages: servedHideImages, styleAO3Preface: servedOptions.styleAO3Preface)],
+            in: nil, contentWorld: .defaultClient)
         return (result as? NSNumber)?.intValue ?? 0
     }
 
@@ -335,49 +395,5 @@ final class ChapterHostSurface {
             arguments: ["resource": position.resource, "offset": position.offset], in: nil,
             contentWorld: .defaultClient)
         return (result as? NSNumber)?.boolValue ?? false
-    }
-
-    /// The chapter at `index` plus `radius` neighbours on each side, clamped to the book. `index` itself is
-    /// clamped first, so a stale index still yields a window. Empty for an empty book.
-    nonisolated static func windowIndices(around index: Int, count: Int, radius: Int = 1) -> [Int] {
-        guard count > 0 else { return [] }
-        let center = min(max(index, 0), count - 1)
-        return Array(max(0, center - radius)...min(count - 1, center + radius))
-    }
-
-    /// The percent-encoded absolute path of `chapterURL`, for use as an iframe `src` in the shell.
-    nonisolated static func chapterPath(for resource: URL, root: URL) -> String? {
-        guard let url = chapterURL(for: resource, root: root) else { return nil }
-        return URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath
-    }
-
-    /// `honeycrisp-epub://book/<percent-encoded path relative to root>`, or nil when `resource` is the
-    /// root itself or lies outside it.
-    nonisolated static func chapterURL(for resource: URL, root: URL) -> URL? {
-        let rootPath = normalizedPath(root)
-        let resourcePath = normalizedPath(resource)
-        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
-        guard resourcePath.hasPrefix(prefix), resourcePath.count > prefix.count else { return nil }
-        var components = URLComponents()
-        components.scheme = EPUBResourceSchemeHandler.scheme
-        components.host = "book"
-        components.path = "/" + resourcePath.dropFirst(prefix.count)
-        return components.url
-    }
-
-    /// Both sides of the containment check go through the same resolution, and a leading `/private` is
-    /// dropped because Foundation resolves `/var` and `/private/var` inconsistently for paths that do
-    /// not exist yet.
-    private nonisolated static func normalizedPath(_ url: URL) -> String {
-        let path = url.resolvingSymlinksInPath().standardizedFileURL.path
-        return path.hasPrefix("/private/") ? String(path.dropFirst("/private".count)) : path
-    }
-
-    /// Flag-mode navigation policy (C6): only the app scheme and `about:blank` may load; everything else
-    /// (file, data, javascript, remote) is cancelled. http and https link clicks are handled earlier by
-    /// the reader, which opens them in the browser.
-    nonisolated static func allowsNavigation(to url: URL?) -> Bool {
-        guard let url else { return false }
-        return url.scheme == EPUBResourceSchemeHandler.scheme || url.absoluteString == "about:blank"
     }
 }

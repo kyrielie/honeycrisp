@@ -2,8 +2,8 @@ import Foundation
 import WebKit
 
 /// The L3 surface protocol representing a flowing reader surface (FRAMEWORK contract C5).
-/// Concrete implementations include `ChapterHostSurface` (windowed iframe host behind `HONEYCRISP_CHAPTER_HOST=1`)
-/// and `FlowSurface` (roadmap M4a default).
+/// Concrete implementations include `ChapterHostSurface` (default windowed iframe host)
+/// and `FlowSurface` (legacy fallback behind `HONEYCRISP_LEGACY_FLOW=1`).
 @MainActor
 protocol FlowingSurface: AnyObject {
     /// Content world where pagination scripts run: nil for merged document, `.defaultClient` for isolated surfaces.
@@ -54,9 +54,9 @@ protocol FlowingSurface: AnyObject {
 
 extension ChapterHostSurface: FlowingSurface {
     var pagerContentWorld: WKContentWorld? { .defaultClient }
-    var supportsBookmarks: Bool { false }
-    var persistsProgress: Bool { false }
-    var persistsPosition: Bool { false }
+    var supportsBookmarks: Bool { true }
+    var persistsProgress: Bool { true }
+    var persistsPosition: Bool { true }
     var requiresEngineReadyForSpineNavigation: Bool { true }
     var managesScrollWindow: Bool { true }
     var managesPagedChapter: Bool { true }
@@ -81,11 +81,7 @@ extension ChapterHostSurface: FlowingSurface {
     }
 
     func didFinishNavigation(in webView: WKWebView, paginationEngine: PaginationEngine?, colsPerScreen: ColsPerScreen) -> Bool {
-        if case .paged = presentation {
-            paginationEngine?.setColsPerScreen(colsPerScreen)
-            paginationEngine?.applyLayout(restorePosition: .start)
-        }
-        return true
+        false
     }
 
     func targetForPaginatedRestore(fallbackIndex: Int, count: Int) -> (index: Int, restore: RestorePosition)? {

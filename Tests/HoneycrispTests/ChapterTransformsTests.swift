@@ -162,7 +162,7 @@ final class ChapterTransformsTests: XCTestCase {
     }
 
     func testEmptyParagraphIsNotASpacer() throws {
-        let html = "<html><body><p></p></body></html>"
+        let html = "<html><body><p></p><p><img src=\"a.png\"/></p></body></html>"
         let doc = try ChapterMarkup.parse(html, syntax: .html)
         let body = try ChapterMarkup.body(of: doc)
         try ChapterTransforms.apply(
@@ -172,7 +172,7 @@ final class ChapterTransformsTests: XCTestCase {
         )
 
         let tagged = try body.select(".ql-spacer")
-        XCTAssertEqual(tagged.size(), 0)
+        XCTAssertEqual(tagged.size(), 1, "empty <p> is collapsed as a spacer while media <p> is kept")
     }
 
     func testPrefaceHeadingHiddenOnlyWhenRequestedAndOnlyExactText() throws {
@@ -213,5 +213,67 @@ final class ChapterTransformsTests: XCTestCase {
         XCTAssertFalse(try body.select("h4").first()!.hasAttr("hidden"))
         XCTAssertFalse(try body.select("h5").first()!.hasAttr("hidden"))
         XCTAssertTrue(try body.select("h6").first()!.hasAttr("hidden"))
+    }
+
+    func testExpandedSpacerVariantsAndNegativeCases() throws {
+        let html = """
+            <html><body>
+                <p></p>
+                <p><span>\u{00A0}</span></p>
+                <p><em><br/></em></p>
+                <div>\u{00A0}</div>
+                <p><img src="a.png"/></p>
+                <div><p>Real text</p></div>
+            </body></html>
+            """
+        let doc = try ChapterMarkup.parse(html, syntax: .html)
+        let body = try ChapterMarkup.body(of: doc)
+        let beforeText = try ChapterText.extract(fromServedBodyHTML: ChapterMarkup.bodyHTML(of: body)).string
+
+        try ChapterTransforms.apply(
+            options: ChapterTransformOptions(markSpacers: true),
+            hidePrefaceHeading: false,
+            to: body
+        )
+
+        let paragraphs = try body.select("p")
+        XCTAssertTrue(try paragraphs.get(0).classNames().contains("ql-spacer"))
+        XCTAssertTrue(try paragraphs.get(1).classNames().contains("ql-spacer"))
+        XCTAssertTrue(try paragraphs.get(2).classNames().contains("ql-spacer"))
+        XCTAssertFalse(try paragraphs.get(3).classNames().contains("ql-spacer"))
+
+        let divs = try body.select("div")
+        XCTAssertTrue(try divs.get(0).classNames().contains("ql-spacer"))
+        XCTAssertFalse(try divs.get(1).classNames().contains("ql-spacer"))
+
+        let afterText = try ChapterText.extract(fromServedBodyHTML: ChapterMarkup.bodyHTML(of: body)).string
+        XCTAssertEqual(afterText.utf16.count, beforeText.utf16.count, "spacer tagging must preserve UTF-16 offsets")
+    }
+
+    func testRemoveParagraphIndentsStripsLeadingSpacesTabsNBSPAndIdeographicSpaces() throws {
+        let html = """
+            <html><body>
+                <p>   Spaces</p>
+                <p>\t\u{00A0}\u{2002}\u{2003}\u{3000}Unicode spaces</p>
+                <p><em>\u{00A0}\u{00A0}Wrapped indent</em></p>
+                <p>\u{00A0}</p>
+                <pre><code>  Keep code indent</code></pre>
+            </body></html>
+            """
+        let doc = try ChapterMarkup.parse(html, syntax: .html)
+        let body = try ChapterMarkup.body(of: doc)
+        try ChapterTransforms.apply(
+            options: ChapterTransformOptions(markSpacers: true, removeParagraphIndents: true),
+            hidePrefaceHeading: false,
+            to: body
+        )
+
+        let paragraphs = try body.select("p")
+        XCTAssertEqual(try paragraphs.get(0).text(), "Spaces")
+        XCTAssertEqual(try paragraphs.get(1).text(), "Unicode spaces")
+        XCTAssertEqual(try paragraphs.get(2).select("em").first()?.text(), "Wrapped indent")
+        XCTAssertTrue(try paragraphs.get(3).classNames().contains("ql-spacer"))
+        let codeText = try XCTUnwrap(body.select("code").first()).textNodes().map { $0.getWholeText() }.joined()
+        XCTAssertTrue(codeText.hasPrefix("  Keep"))
     }
 }

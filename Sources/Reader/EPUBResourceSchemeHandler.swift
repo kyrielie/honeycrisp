@@ -41,7 +41,7 @@ final class EPUBResourceSchemeHandler: NSObject, WKURLSchemeHandler {
 
     /// Applied to chapter markup (`shouldTransform`) after it is read and before it is served. Runs on a
     /// background queue; keep it pure.
-    var transform: ((Data) -> Data)?
+    var transform: ((Data, URL) -> Data)?
 
     private var activeTasks = ActiveTaskSet()
 
@@ -111,33 +111,36 @@ final class EPUBResourceSchemeHandler: NSObject, WKURLSchemeHandler {
         return mimeTypes[ext] ?? "application/octet-stream"
     }
 
+    static func contentTypeHeader(for mime: String) -> String {
+        switch mime {
+        case "text/html", "application/xhtml+xml", "text/css":
+            return "\(mime); charset=utf-8"
+        default:
+            return mime
+        }
+    }
+
     private static func response(
-        for url: URL, fileURL: URL, byteCount: Int, extraHeaders: [String: String], isAppResource: Bool = false
+        for url: URL,
+        fileURL: URL,
+        byteCount: Int,
+        extraHeaders: [String: String],
+        isAppResource: Bool = false,
+        forceHTML: Bool = false
     ) -> URLResponse {
-        let mime = mimeType(for: fileURL, isAppResource: isAppResource)
+        let mime = forceHTML ? "text/html" : mimeType(for: fileURL, isAppResource: isAppResource)
         let plain = URLResponse(
             url: url, mimeType: mime, expectedContentLength: byteCount, textEncodingName: "utf-8")
         guard !extraHeaders.isEmpty else { return plain }
         var headers = extraHeaders
-        headers["Content-Type"] = mime
+        headers["Content-Type"] = contentTypeHeader(for: mime)
         headers["Content-Length"] = String(byteCount)
         return HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers) ?? plain
     }
 
     func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
         if let url = urlSchemeTask.request.url, let key = Self.appResourceKey(for: url) {
-            guard let data = appResources[key] else {
-                urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
-                return
-            }
-            var headers = responseHeaders
-            headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
-            let response = Self.response(
-                for: url, fileURL: URL(fileURLWithPath: key), byteCount: data.count,
-                extraHeaders: headers, isAppResource: true)
-            urlSchemeTask.didReceive(response)
-            urlSchemeTask.didReceive(data)
-            urlSchemeTask.didFinish()
+            serveAppResource(key: key, url: url, task: urlSchemeTask)
             return
         }
         guard let url = urlSchemeTask.request.url,
@@ -154,9 +157,20 @@ final class EPUBResourceSchemeHandler: NSObject, WKURLSchemeHandler {
             do {
                 let raw = try Data(contentsOf: fileURL)
                 let data: Data
-                if let transform, Self.shouldTransform(fileURL) { data = transform(raw) } else { data = raw }
+                let didTransform: Bool
+                if let transform, Self.shouldTransform(fileURL) {
+                    data = transform(raw, fileURL)
+                    didTransform = true
+                } else {
+                    data = raw
+                    didTransform = false
+                }
                 let response = Self.response(
-                    for: url, fileURL: fileURL, byteCount: data.count, extraHeaders: extraHeaders)
+                    for: url,
+                    fileURL: fileURL,
+                    byteCount: data.count,
+                    extraHeaders: extraHeaders,
+                    forceHTML: didTransform)
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.activeTasks.remove(id) else { return }
                     urlSchemeTask.didReceive(response)
@@ -170,6 +184,21 @@ final class EPUBResourceSchemeHandler: NSObject, WKURLSchemeHandler {
                 }
             }
         }
+    }
+
+    private func serveAppResource(key: String, url: URL, task: WKURLSchemeTask) {
+        guard let data = appResources[key] else {
+            task.didFailWithError(URLError(.fileDoesNotExist))
+            return
+        }
+        var headers = responseHeaders
+        headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+        let response = Self.response(
+            for: url, fileURL: URL(fileURLWithPath: key), byteCount: data.count,
+            extraHeaders: headers, isAppResource: true)
+        task.didReceive(response)
+        task.didReceive(data)
+        task.didFinish()
     }
 
     func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {

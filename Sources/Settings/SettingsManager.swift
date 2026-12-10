@@ -662,6 +662,26 @@ final class SettingsManager {
         set { defaults.set(newValue, forKey: "readerFormatFirstChapter"); notifyStructuralChange() }
     }
 
+    /// Optional AO3 preface card and title-page styling (ported from Ambrosia). Structural.
+    var styleAO3Preface: Bool {
+        get { defaults.bool(forKey: "readerStyleAO3Preface") }
+        set { defaults.set(newValue, forKey: "readerStyleAO3Preface"); notifyStructuralChange() }
+    }
+
+    /// Layout ordering for the optional AO3 styled preface card (title, tags, author). Structural.
+    var ao3WorkLayoutOrder: AO3WorkLayoutOrder {
+        get {
+            guard let raw = defaults.string(forKey: "readerAO3WorkLayoutOrder"),
+                let order = AO3WorkLayoutOrder(rawValue: raw)
+            else { return .ao3Web }
+            return order
+        }
+        set {
+            defaults.set(newValue.rawValue, forKey: "readerAO3WorkLayoutOrder")
+            notifyStructuralChange()
+        }
+    }
+
     /// Strips leading space/tab runs immediately inside paragraph-like elements, for
     /// books that fake first-line indentation with literal whitespace. Structural (it
     /// changes what HTML gets built), not cosmetic.
@@ -1010,6 +1030,8 @@ final class SettingsManager {
     func resetAllToDefaults() {
         formatFirstChapter = false
         removeParagraphIndents = false
+        styleAO3Preface = false
+        ao3WorkLayoutOrder = .ao3Web
         collapseSpacerParagraphs = false
         hideImages = false
         skipCoverWhenOpening = false
