@@ -25,7 +25,56 @@ enum ChapterHostScript {
           // ends at or above the viewport top, the same JS turn scrolls by the difference, so no frame paints
           // between the height change and the compensation (`overflow-anchor: none` keeps WebKit from also
           // adjusting). `ratio` is the running px per byte of measured chapters, applied to unmeasured slots.
-          var measuredBytes = 0, measuredPx = 0, reestimating = false;
+          // Cached slot table: avoids O(N) DOM queries and O(N^2) forced layouts on books with 1,000+ spine items.
+          var allSlots = Array.prototype.slice.call(document.querySelectorAll('div.hc-slot'));
+          var slotCount = allSlots.length;
+          var slotBytes = new Array(slotCount);
+          var slotResources = new Array(slotCount);
+          var slotHeights = new Array(slotCount);
+          var slotTops = new Array(slotCount);
+          var slotMeasured = new Array(slotCount);
+          var slotFrames = new Array(slotCount);
+          var slotIndexByResource = Object.create(null);
+          var mountedSet = Object.create(null);
+          var topsDirty = false;
+          (function initSlots() {
+            var y = 0;
+            for (var i = 0; i < slotCount; i++) {
+              var slot = allSlots[i];
+              slot._hcIndex = i;
+              var res = Number(slot.getAttribute('data-resource'));
+              slotResources[i] = res;
+              slotIndexByResource[res] = i;
+              slotBytes[i] = Number(slot.getAttribute('data-bytes')) || 0;
+              slotMeasured[i] = slot.hasAttribute('data-hc-measured');
+              var frame = slot.querySelector('iframe.hc-frame');
+              slotFrames[i] = frame || null;
+              if (frame) { mountedSet[i] = true; }
+              var h = parseFloat(slot.style.height);
+              if (isNaN(h)) { h = 0; }
+              slotHeights[i] = h;
+              slotTops[i] = y;
+              y += h;
+            }
+          })();
+          function syncTops() {
+            if (!topsDirty) { return; }
+            var y = 0;
+            for (var i = 0; i < slotCount; i++) {
+              slotTops[i] = y;
+              y += slotHeights[i];
+            }
+            topsDirty = false;
+          }
+          function indexOfSlot(slot) {
+            return slot && typeof slot._hcIndex === 'number' ? slot._hcIndex : -1;
+          }
+          function slots() { return allSlots; }
+          function frameOf(slot) {
+            var idx = indexOfSlot(slot);
+            return idx >= 0 ? slotFrames[idx] : (slot ? slot.querySelector('iframe.hc-frame') : null);
+          }
+          var measuredBytes = 0, measuredPx = 0, reestimating = false, deferringReestimate = false;
           function slotOf(frame) {
             var node = frame.parentNode;
             return node && node.classList && node.classList.contains('hc-slot') ? node : null;
@@ -45,18 +94,39 @@ enum ChapterHostScript {
             var rect = before || slot.getBoundingClientRect();
             var delta = height - rect.height;
             slot.style.height = height + 'px';
+            var idx = indexOfSlot(slot);
+            if (idx >= 0 && slotHeights[idx] !== height) {
+              slotHeights[idx] = height;
+              topsDirty = true;
+            }
             if (delta !== 0 && isAbove(rect)) { window.scrollBy(0, delta); }
           }
+          // Single-pass zero-thrash re-estimation: computes height deltas from cached slotTops/slotHeights with
+          // zero interleaved getBoundingClientRect() calls, batches all style writes, and scrolls once.
           function reestimate() {
-            if (reestimating || ratio() <= 0) { return; }
+            var r = ratio();
+            if (reestimating || r <= 0 || slotCount === 0) { return; }
             reestimating = true;
-            slots().forEach(function (slot) {
-              if (slot.hasAttribute('data-hc-measured') || frameOf(slot)) { return; }
-              var bytes = Number(slot.getAttribute('data-bytes')) || 0;
-              if (bytes <= 0) { return; }
-              var height = Math.round(Math.max(window.innerHeight, bytes * ratio()));
-              if (Math.round(slot.getBoundingClientRect().height) !== height) { setSlotHeight(slot, height); }
-            });
+            syncTops();
+            var vh = window.innerHeight;
+            var refY = window.scrollY + Math.round(vh / 3);
+            var aboveDelta = 0;
+            for (var i = 0; i < slotCount; i++) {
+              if (slotMeasured[i] || slotFrames[i]) { continue; }
+              var bytes = slotBytes[i];
+              if (bytes <= 0) { continue; }
+              var height = Math.round(Math.max(vh, bytes * r));
+              var oldHeight = slotHeights[i];
+              if (height === oldHeight) { continue; }
+              var oldBottom = slotTops[i] + oldHeight;
+              if (oldBottom <= refY && (oldHeight > 0 || !emptyHeld)) {
+                aboveDelta += (height - oldHeight);
+              }
+              slotHeights[i] = height;
+              allSlots[i].style.height = height + 'px';
+              topsDirty = true;
+            }
+            if (aboveDelta !== 0) { window.scrollBy(0, aboveDelta); }
             reestimating = false;
           }
           function fit(frame) {
@@ -77,13 +147,15 @@ enum ChapterHostScript {
                 frame.style.height = height + 'px';
                 frame.setAttribute('data-hc-height', String(height));
                 if (slot) {
-                  var bytes = Number(slot.getAttribute('data-bytes')) || 0;
+                  var idx = indexOfSlot(slot);
+                  var bytes = idx >= 0 ? slotBytes[idx] : (Number(slot.getAttribute('data-bytes')) || 0);
                   if (slot.hasAttribute('data-hc-measured')) { measuredPx -= Number(slot.getAttribute('data-hc-measured')); }
                   else { measuredBytes += bytes; }
                   measuredPx += bytes > 0 ? height : 0;
                   slot.setAttribute('data-hc-measured', String(bytes > 0 ? height : 0));
+                  if (idx >= 0) { slotMeasured[idx] = true; }
                   setSlotHeight(slot, height, before);
-                  reestimate();
+                  if (!deferringReestimate) { reestimate(); }
                 }
                 // Without a restore the first measured chapter is the one at the window top: the position is set.
                 if (!restoring) { emptyHeld = false; }
@@ -93,19 +165,28 @@ enum ChapterHostScript {
             }
           }
           function frames() {
-            return Array.prototype.slice.call(document.querySelectorAll('iframe.hc-frame'));
+            var keys = Object.keys(mountedSet);
+            var list = [];
+            for (var i = 0; i < keys.length; i++) {
+              var frame = slotFrames[Number(keys[i])];
+              if (frame) { list.push(frame); }
+            }
+            return list;
           }
-          function fitAll() { frames().forEach(fit); }
+          function fitAll() {
+            var prev = deferringReestimate;
+            deferringReestimate = true;
+            frames().forEach(fit);
+            deferringReestimate = prev;
+            if (!deferringReestimate) { reestimate(); }
+          }
           // Offset contract (C2), same as the merged-document script (`EPUBParser.readerJS`): UTF-16 code
           // units, counted with a TreeWalker(SHOW_TEXT) over the body of ONE chapter document.
           function bodyWalker(doc) { return doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, null); }
           function referenceY() { return Math.round(window.innerHeight / 3); }
           function frameFor(resource) {
-            var found = null;
-            frames().forEach(function (frame) {
-              if (Number(frame.getAttribute('data-resource')) === resource) { found = frame; }
-            });
-            return found;
+            var idx = slotIndexByResource[Number(resource)];
+            return idx !== undefined ? slotFrames[idx] : null;
           }
           // First text on the reference line (a third of the way down the window): the chapter under that
           // line and the offset of the caret at x (default: the window's center, as the merged script does).

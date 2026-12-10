@@ -8,8 +8,6 @@ extension ChapterHostScript {
           var XHTML = 'http://www.w3.org/1999/xhtml';
           var MOUNT_MARGIN = 2, EVICT_MARGIN = 4, MAX_MOUNTED = 5;
           var reconciling = false, ticking = false, suppressScrolls = 0;
-          function slots() { return Array.prototype.slice.call(document.querySelectorAll('div.hc-slot')); }
-          function frameOf(slot) { return slot.querySelector('iframe.hc-frame'); }
           // A frame can be measured before its styles have been applied (the first measurement of the second
           // and third frame was about 500 px short, and nothing resized them again). Re-measure once the load
           // handlers have run, and again when the whole shell has finished loading.
@@ -31,58 +29,107 @@ extension ChapterHostScript {
             fit(frame);
           }
           function mount(slot) {
-            if (frameOf(slot)) { return; }
+            var idx = indexOfSlot(slot);
+            if (idx >= 0 ? slotFrames[idx] : slot.querySelector('iframe.hc-frame')) { return; }
             var frame = document.createElementNS(XHTML, 'iframe');
             frame.setAttribute('class', 'hc-frame');
             frame.setAttribute('data-resource', slot.getAttribute('data-resource'));
             frame.setAttribute('scrolling', 'no');
             frame.setAttribute('src', slot.getAttribute('data-src'));
             slot.appendChild(frame);
+            if (idx >= 0) {
+              slotFrames[idx] = frame;
+              mountedSet[idx] = true;
+            }
             wire(frame);
           }
           function evict(slot) {
-            var frame = frameOf(slot);
+            var idx = indexOfSlot(slot);
+            var frame = idx >= 0 ? slotFrames[idx] : slot.querySelector('iframe.hc-frame');
             if (!frame) { return; }
-            slot.style.height = Math.round(slot.getBoundingClientRect().height) + 'px';
+            var height = Math.round(slot.getBoundingClientRect().height);
+            slot.style.height = height + 'px';
             slot.removeChild(frame);
+            if (idx >= 0) {
+              slotFrames[idx] = null;
+              delete mountedSet[idx];
+              if (slotHeights[idx] !== height) {
+                slotHeights[idx] = height;
+                topsDirty = true;
+              }
+            }
           }
           function mountedResources() {
-            return slots().filter(frameOf).map(function (slot) { return Number(slot.getAttribute('data-resource')); })
+            return Object.keys(mountedSet).map(function (k) { return slotResources[Number(k)]; })
               .sort(function (a, b) { return a - b; });
           }
-          // Distance in px between a slot and the viewport; 0 when they intersect.
-          function distance(slot) {
-            var rect = slot.getBoundingClientRect();
-            if (rect.bottom <= 0) { return -rect.bottom; }
-            if (rect.top >= window.innerHeight) { return rect.top - window.innerHeight; }
+          function firstSlotAtOrAfter(y) {
+            var lo = 0, hi = slotCount;
+            while (lo < hi) {
+              var mid = (lo + hi) >>> 1;
+              if (slotTops[mid] + slotHeights[mid] < y) { lo = mid + 1; }
+              else { hi = mid; }
+            }
+            return lo;
+          }
+          // Distance in px between cached slot i and the viewport; 0 when they intersect.
+          function slotDistanceAt(i, viewTop, viewBottom) {
+            var top = slotTops[i];
+            var bottom = top + slotHeights[i];
+            if (bottom <= viewTop) { return viewTop - bottom; }
+            if (top >= viewBottom) { return top - viewBottom; }
             return 0;
           }
           // Mounts slots within the mount margin, evicts mounted slots beyond the evict margin (hysteresis) and
-          // enforces the cap, nearest first. Slots that intersect the viewport always stay. Re-entrant calls
-          // return at once. Returns the number of mounted chapters.
+          // enforces the cap, nearest first. Slots that intersect the viewport always stay. Uses binary search
+          // over cached slotTops/slotHeights so scrolling stays O(log N) with zero per-slot DOM reads.
           function reconcile() {
-            if (reconciling) { return mountedResources().length; }
+            if (reconciling) { return Object.keys(mountedSet).length; }
             reconciling = true;
             try {
+              syncTops();
               var vh = window.innerHeight;
-              var info = slots().map(function (slot) {
-                return { slot: slot, d: distance(slot), mounted: !!frameOf(slot) };
-              });
-              var inside = info.filter(function (i) { return i.d === 0; });
-              var near = info.filter(function (i) {
-                return i.d > 0 && i.d <= (i.mounted ? EVICT_MARGIN : MOUNT_MARGIN) * vh;
-              }).sort(function (a, b) { return a.d - b.d; });
-              var keep = inside.concat(near.slice(0, Math.max(0, MAX_MOUNTED - inside.length)));
-              info.forEach(function (i) {
-                var wanted = keep.indexOf(i) !== -1;
-                if (wanted && !i.mounted) { mount(i.slot); }
-                if (!wanted && i.mounted) { evict(i.slot); }
-              });
+              var viewTop = window.scrollY;
+              var viewBottom = viewTop + vh;
+              var mountMinY = viewTop - MOUNT_MARGIN * vh;
+              var mountMaxY = viewBottom + MOUNT_MARGIN * vh;
+              var inside = [];
+              var near = [];
+              var seen = Object.create(null);
+              var start = firstSlotAtOrAfter(mountMinY);
+              for (var i = start; i < slotCount && slotTops[i] <= mountMaxY; i++) {
+                seen[i] = true;
+                var d = slotDistanceAt(i, viewTop, viewBottom);
+                if (d === 0) { inside.push(i); }
+                else if (d <= MOUNT_MARGIN * vh) { near.push({ idx: i, d: d }); }
+              }
+              var mountedKeys = Object.keys(mountedSet);
+              for (var m = 0; m < mountedKeys.length; m++) {
+                var mi = Number(mountedKeys[m]);
+                if (seen[mi]) { continue; }
+                var md = slotDistanceAt(mi, viewTop, viewBottom);
+                if (md === 0) { inside.push(mi); }
+                else if (md <= EVICT_MARGIN * vh) { near.push({ idx: mi, d: md }); }
+              }
+              near.sort(function (a, b) { return a.d - b.d; });
+              var keep = Object.create(null);
+              for (var a = 0; a < inside.length; a++) { keep[inside[a]] = true; }
+              var budget = Math.max(0, MAX_MOUNTED - inside.length);
+              for (var b = 0; b < near.length && b < budget; b++) { keep[near[b].idx] = true; }
+              for (var e = 0; e < mountedKeys.length; e++) {
+                var ei = Number(mountedKeys[e]);
+                if (!keep[ei]) { evict(allSlots[ei]); }
+              }
+              var keepKeys = Object.keys(keep);
+              for (var k = 0; k < keepKeys.length; k++) {
+                var ki = Number(keepKeys[k]);
+                if (!slotFrames[ki]) { mount(allSlots[ki]); }
+              }
             } catch (error) {
               document.documentElement.setAttribute('data-hc-error', String(error));
             }
             reconciling = false;
-            return mountedResources().length;
+            return Object.keys(mountedSet).length;
           }
           function schedule() {
             if (suppressScrolls > 0) { suppressScrolls -= 1; return; }
@@ -116,7 +163,10 @@ extension ChapterHostScript {
           // its frame has loaded and been re-fitted, then land on `offset` (reference line), on `fraction` of
           // the chapter, or on the chapter start, and reveal the shell.
           var pending = null;
-          function slotFor(resource) { return document.querySelector('div.hc-slot[data-resource="' + Number(resource) + '"]'); }
+          function slotFor(resource) {
+            var idx = slotIndexByResource[Number(resource)];
+            return idx !== undefined ? allSlots[idx] : null;
+          }
           function reveal() { if (document.body) { document.body.style.visibility = 'visible'; } }
           function loaded(frame) {
             if (frame.getAttribute('data-hc-ready') === '1') { return true; }
@@ -235,7 +285,7 @@ extension ChapterHostScript {
           } else {
             // The shell opens on its first mounted chapter, as the static window did, not on the empty slots
             // above it. This scroll must not trigger a reconcile: the first window stays as loaded.
-            var firstMounted = slots().filter(frameOf)[0];
+            var mountedKeys = Object.keys(mountedSet); var firstMounted = mountedKeys.length ? allSlots[Number(mountedKeys[0])] : null;
             if (firstMounted) {
               var firstTop = Math.round(firstMounted.getBoundingClientRect().top + window.scrollY);
               if (firstTop > 0) { suppressScrolls = 1; window.scrollTo(0, firstTop); }

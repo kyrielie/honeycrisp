@@ -274,7 +274,8 @@ enum FlowDocumentBuilder {
             <style>\(columnCSS)</style>
             <style>\(ReaderStyles.imageVisibilityCSS(hideImages: hideImages))</style>
             <style>
-            body { padding: 0 !important; }
+            #content { max-width: none !important; margin: 0 !important; padding: 0 !important; }
+            .hc-chapter { margin: 0 !important; padding-top: 0 !important; border-top: none !important; }
             html { visibility: hidden; }
             </style>
         </head>

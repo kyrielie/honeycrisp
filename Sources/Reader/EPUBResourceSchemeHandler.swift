@@ -1,4 +1,5 @@
 import Foundation
+import os
 import WebKit
 
 /// In-flight scheme tasks, so a task WebKit has stopped is never completed afterwards. Pure and
@@ -23,6 +24,11 @@ struct ActiveTaskSet {
 final class EPUBResourceSchemeHandler: NSObject, WKURLSchemeHandler {
     /// `nonisolated` because the class is main-actor isolated through `WKURLSchemeHandler` and this
     /// constant is read from nonisolated code (`allowsNavigation`, URL building).
+    private static let log = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "Honeycrisp",
+        category: "SchemeHandler"
+    )
+
     nonisolated static let scheme = "honeycrisp-epub"
 
     /// Settable so a configuration built before the book is parsed can be pointed at it later.
@@ -146,6 +152,7 @@ final class EPUBResourceSchemeHandler: NSObject, WKURLSchemeHandler {
         guard let url = urlSchemeTask.request.url,
             let fileURL = Self.resourceURL(for: url, root: rootFolder)
         else {
+            Self.log.error("Rejected scheme request: badURL")
             urlSchemeTask.didFailWithError(URLError(.badURL))
             return
         }
@@ -178,6 +185,7 @@ final class EPUBResourceSchemeHandler: NSObject, WKURLSchemeHandler {
                     urlSchemeTask.didFinish()
                 }
             } catch {
+                Self.log.error("Scheme resource read failed (ext=\(fileURL.pathExtension, privacy: .public)): \(error.localizedDescription, privacy: .public)")
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.activeTasks.remove(id) else { return }
                     urlSchemeTask.didFailWithError(error)
@@ -188,6 +196,7 @@ final class EPUBResourceSchemeHandler: NSObject, WKURLSchemeHandler {
 
     private func serveAppResource(key: String, url: URL, task: WKURLSchemeTask) {
         guard let data = appResources[key] else {
+            Self.log.error("Missing app resource: \(key, privacy: .public)")
             task.didFailWithError(URLError(.fileDoesNotExist))
             return
         }

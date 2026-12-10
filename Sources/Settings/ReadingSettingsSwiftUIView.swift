@@ -44,10 +44,18 @@ struct ReadingSettingsSwiftUIView: View {
         }
     }
 
+    private var hasUnavailableSavedVoice: Bool {
+        let saved = model.speechVoiceIdentifier
+        return !saved.isEmpty && !voices.contains { $0.identifier == saved }
+    }
+
     private var speechSection: some View {
         Section("Text-to-Speech") {
             Picker("Voice", selection: $model.speechVoiceIdentifier) {
                 Text("System Default").tag("")
+                if hasUnavailableSavedVoice {
+                    Text("Unavailable Voice").tag(model.speechVoiceIdentifier)
+                }
                 Divider()
                 ForEach(voices, id: \.identifier) { voice in
                     Text("\(voice.name) (\(voice.language))").tag(voice.identifier)

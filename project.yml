@@ -46,6 +46,7 @@ targets:
         ENABLE_APP_SANDBOX: YES
         ENABLE_FILE_ACCESS_DOWNLOADS_FOLDER: readonly
         ENABLE_HARDENED_RUNTIME: YES
+        ENABLE_OUTGOING_NETWORK_CONNECTIONS: YES
         ENABLE_USER_SELECTED_FILES: readonly
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: Honeycrisp/Info.plist
@@ -61,6 +62,7 @@ targets:
       path: Sources/EPUBReader.entitlements
       properties:
         com.apple.security.files.bookmarks.app-scope: true
+        com.apple.security.network.client: true
 
   HoneycrispTests:
     type: bundle.unit-test

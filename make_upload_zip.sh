@@ -30,12 +30,17 @@ EXCLUDES=(':(exclude)Honeycrisp.xcodeproj' ':(exclude)swiftlinterrors.txt')
 keep_file() {
   local f="$1" size
   case "$f" in
-    samples/*|Honeycrisp.xcodeproj/*|*.xcassets/*|screenshots/*) return 1 ;;
+    samples/*|Honeycrisp.xcodeproj/*|*.xcassets/*|screenshots/*|_site/*|*/_site/*) return 1 ;;
     .build/*|*/.build/*|.swiftpm/*|*/.swiftpm/*|DerivedData/*|*/DerivedData/*) return 1 ;;
+    .pytest_cache/*|*/.pytest_cache/*|.serena/*|*/.serena/*|*.xcresult|*.xcresult/*|*/.xcresult/*) return 1 ;;
     *xcuserdata*|.DS_Store|*/.DS_Store|__MACOSX/*) return 1 ;;
-    swiftlinterrors.txt|LICENSE) return 1 ;;
-    *.png|*.jpg|*.jpeg|*.gif|*.webp|*.heic|*.icns|*.ico|*.svg|*.pdf) return 1 ;;
-    *.mov|*.mp4|*.cer|*.p12|*.mobileprovision|*.provisionprofile|*.xcuserstate) return 1 ;;
+    swiftlinterrors.txt|LICENSE|testresults.txt|crash.txt|*.log|*repomix*|*dump*.xml|*dump*.txt) return 1 ;;
+    *.png|*.jpg|*.jpeg|*.gif|*.webp|*.heic|*.avif|*.tiff|*.tif|*.bmp|*.icns|*.ico|*.svg|*.pdf) return 1 ;;
+    *.zip|*.tar|*.tar.gz|*.tgz|*.gz|*.bz2|*.xz|*.7z|*.rar|*.dmg|*.pkg|*.ipa) return 1 ;;
+    *.db|*.db-shm|*.db-wal|*.sqlite|*.sqlite3|*.sqlite-shm|*.sqlite-wal) return 1 ;;
+    *.ttf|*.otf|*.woff|*.woff2|*.eot|*.pyc|*.pyo|*.o|*.a|*.dylib|*.so|*.car) return 1 ;;
+    *.mp3|*.m4a|*.wav|*.flac|*.aac|*.ogg|*.mov|*.mp4|*.avi|*.mkv|*.webm) return 1 ;;
+    *.cer|*.p12|*.mobileprovision|*.provisionprofile|*.xcuserstate) return 1 ;;
   esac
   # Tracked files deleted in the working tree, and non-regular paths, are skipped.
   [ -f "$f" ] || return 1
@@ -73,3 +78,13 @@ rm -f "$OUT"
 ( cd "$STAGE_DIR" && zip -qr - . ) > "$OUT"
 
 echo "Wrote $OUT ($(du -h "$OUT" | cut -f1))"
+
+LEAKS=$(unzip -Z1 "$OUT" | grep -iE '\.(png|jpe?g|gif|webp|ico|icns|tiff?|bmp|heic|avif|pdf|zip|tar|gz|tgz|bz2|xz|7z|rar|dmg|pkg|ipa|db|db-shm|db-wal|sqlite|sqlite3|sqlite-shm|sqlite-wal|pyc|pyo|o|a|dylib|so|car|ttf|otf|woff|woff2|eot|mp3|m4a|wav|flac|aac|ogg|mp4|mov|avi|mkv|webm|xcuserstate|log)$' || true)
+DIR_LEAKS=$(unzip -Z1 "$OUT" | grep -E '(^|/)screenshots(/|$)|(^|/)_site(/|$)|\.xcodeproj(/|$)|xcuserdata(/|$)|DerivedData(/|$)|\.xcresult(/|$)|\.DS_Store$|\.serena(/|$)' || true)
+
+if [ -n "$LEAKS" ] || [ -n "$DIR_LEAKS" ]; then
+  echo "WARNING: Unwanted files detected in $OUT:" >&2
+  [ -n "$LEAKS" ] && echo "$LEAKS" >&2
+  [ -n "$DIR_LEAKS" ] && echo "$DIR_LEAKS" >&2
+  exit 1
+fi

@@ -19,8 +19,9 @@
 
 // swiftlint:disable file_length
 import AppKit
-import WebKit
 import AVFoundation
+import os
+import WebKit
 
 // swiftlint:disable:next type_body_length
 final class ReaderViewController: NSViewController {
@@ -175,6 +176,14 @@ final class ReaderViewController: NSViewController {
     private var autoScrollSpeed: Double { SettingsManager.shared.autoScrollSpeed }
     private var isAutoScrolling = false
     private var isAdjustingAutoScrollSpeed = false
+    private static let log = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "Honeycrisp",
+        category: "Reader"
+    )
+    private var webContentRecoveryAttempts = 0
+    private static let maxWebContentRecoveryAttempts = 2
+    private var renderGeneration = 0
+    private var webLoadStartedAt: CFAbsoluteTime?
 
     // MARK: - View Lifecycle
 
@@ -461,10 +470,17 @@ final class ReaderViewController: NSViewController {
         webView?.isHidden = false
         updateWindowChromeForTheme()
         pendingInitialScrollSpineIndex = nil
+        webContentRecoveryAttempts = 0
+        renderGeneration += 1
         navigationHistory.clear()
         currentEPUBURL = url
         showLoading(true)
         beginSecurityAccess(for: url)
+
+        let loadStart = CFAbsoluteTimeGetCurrent()
+        let fileBytes = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? -1
+        let formatLabel = BookFormat.detect(url: url)?.displayName ?? "unknown"
+        Self.log.info("loadEPUB start: bytes=\(fileBytes) format=\(formatLabel, privacy: .public)")
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var workDir: URL?
@@ -484,6 +500,10 @@ final class ReaderViewController: NSViewController {
                 let tocParser = TOCParser()
                 let tocEntries = tocParser.parseTOC(for: pkg)
                 let ao3Metadata = BookFormat.detect(url: url) == .epub ? pkg.ao3Metadata : nil
+                let elapsedMs = Int((CFAbsoluteTimeGetCurrent() - loadStart) * 1000)
+                Self.log.info(
+                    "loadEPUB imported: spines=\(pkg.spineURLs.count) toc=\(tocEntries.count) fixed=\(pkg.isFixedLayout) elapsedMs=\(elapsedMs)"
+                )
 
                 DispatchQueue.main.async { [weak self] in
                     self?.finishLoading(
@@ -491,6 +511,7 @@ final class ReaderViewController: NSViewController {
                         workDir: createdWorkDir, url: url)
                 }
             } catch {
+                Self.log.error("loadEPUB failed: \(error.localizedDescription, privacy: .public)")
                 if let workDir {
                     try? FileManager.default.removeItem(at: workDir)
                 }
@@ -527,6 +548,7 @@ final class ReaderViewController: NSViewController {
         let savedPosition = HistoryManager.shared.savedLocator(for: url)?.flowRestoreTarget
         let start = initialSpineIndex(in: pkg, saved: savedPosition, tocParser: tocParser)
         currentSpineIndex = start.index
+        activeScrollSpineIndex = start.index
         if currentMode == .scroll && start.skippedCover {
             pendingInitialScrollSpineIndex = start.index
         }
@@ -536,8 +558,12 @@ final class ReaderViewController: NSViewController {
         }
         applyRestoreTarget(savedPosition)
 
+        let surfaceName = surface.map { String(describing: type(of: $0)) } ?? "nil"
+        let modeLabel = currentMode == .scroll ? "scroll" : "paginated"
+        Self.log.info(
+            "finishLoading: mode=\(modeLabel, privacy: .public) surface=\(surfaceName, privacy: .public) spine=\(start.index)/\(pkg.spineURLs.count)"
+        )
         renderCurrentContent()
-        showLoading(false)
         if pkg.isFixedLayout {
             showFixedLayoutWarning()
         }
@@ -627,6 +653,7 @@ final class ReaderViewController: NSViewController {
         do {
             let restore = host.pendingRestore ?? .start
             host.pendingRestore = nil
+            webLoadStartedAt = CFAbsoluteTimeGetCurrent()
             try host.loadWindow(around: index, in: pkg, into: webView, restoring: restore)
         } catch {
             showError(error)
@@ -634,27 +661,51 @@ final class ReaderViewController: NSViewController {
     }
 
     private func renderFlowContent(_ flow: FlowSurface, pkg: EPUBPackage) {
-        do {
-            let format = SettingsManager.shared.formatFirstChapter
-            let collapseSpacers = SettingsManager.shared.collapseSpacerParagraphs
-            let cosmetics = ReaderCosmeticSettings.current(from: SettingsManager.shared, language: pkg.language)
-            lastBuiltCosmetics = cosmetics
-            let html = try FlowDocumentBuilder.buildDocument(
-                package: pkg,
-                options: ChapterTransformOptions(
-                    formatAO3: format,
-                    markSpacers: collapseSpacers
-                ),
-                cosmetics: cosmetics,
-                hideImages: SettingsManager.shared.hideImages
-            )
-            flow.attach(package: pkg, html: html)
-            flow.installScripts(mode: .scroll, into: webView.configuration.userContentController)
-            if let flowURL = flow.documentURL {
-                webView.load(URLRequest(url: flowURL))
+        let format = SettingsManager.shared.formatFirstChapter
+        let collapseSpacers = SettingsManager.shared.collapseSpacerParagraphs
+        let cosmetics = ReaderCosmeticSettings.current(from: SettingsManager.shared, language: pkg.language)
+        let hideImages = SettingsManager.shared.hideImages
+        lastBuiltCosmetics = cosmetics
+        renderGeneration += 1
+        let generation = renderGeneration
+        let buildStart = CFAbsoluteTimeGetCurrent()
+        showLoading(true)
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            do {
+                let html = try FlowDocumentBuilder.buildDocument(
+                    package: pkg,
+                    options: ChapterTransformOptions(
+                        formatAO3: format,
+                        markSpacers: collapseSpacers
+                    ),
+                    cosmetics: cosmetics,
+                    hideImages: hideImages
+                )
+                let buildMs = Int((CFAbsoluteTimeGetCurrent() - buildStart) * 1000)
+                let htmlBytes = html.utf8.count
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.renderGeneration == generation else { return }
+                    Self.log.info(
+                        "renderFlowContent built: spines=\(pkg.spineURLs.count) htmlBytes=\(htmlBytes) buildMs=\(buildMs)"
+                    )
+                    flow.attach(package: pkg, html: html)
+                    flow.installScripts(mode: .scroll, into: self.webView.configuration.userContentController)
+                    if let flowURL = flow.documentURL {
+                        self.webLoadStartedAt = CFAbsoluteTimeGetCurrent()
+                        self.webView.load(URLRequest(url: flowURL))
+                    } else {
+                        self.showLoading(false)
+                    }
+                }
+            } catch {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.renderGeneration == generation else { return }
+                    Self.log.error("renderFlowContent failed: \(error.localizedDescription, privacy: .public)")
+                    self.showLoading(false)
+                    self.showError(error)
+                }
             }
-        } catch {
-            showError(error)
         }
     }
 
@@ -752,6 +803,7 @@ final class ReaderViewController: NSViewController {
             maxWidth: CGFloat(SettingsManager.shared.maxWidth)
         )
         paginationEngine?.invalidate()
+        let buildStart = CFAbsoluteTimeGetCurrent()
         do {
             let html = try FlowDocumentBuilder.buildPagedDocument(
                 resource: index,
@@ -764,6 +816,10 @@ final class ReaderViewController: NSViewController {
                 cosmetics: cosmetics,
                 hideImages: SettingsManager.shared.hideImages
             )
+            let buildMs = Int((CFAbsoluteTimeGetCurrent() - buildStart) * 1000)
+            Self.log.info(
+                "loadFlowPagedChapter: spine=\(index)/\(pkg.spineURLs.count) htmlBytes=\(html.utf8.count) buildMs=\(buildMs)"
+            )
             flow.attachPaged(package: pkg, html: html)
             flow.installScripts(
                 mode: .paginated,
@@ -771,9 +827,15 @@ final class ReaderViewController: NSViewController {
                 restore: restorePosition,
                 into: webView.configuration.userContentController
             )
-            guard let url = flow.pagedDocumentURL else { return }
+            guard let url = flow.pagedDocumentURL else {
+                showLoading(false)
+                return
+            }
+            webLoadStartedAt = CFAbsoluteTimeGetCurrent()
             webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15))
         } catch {
+            Self.log.error("loadFlowPagedChapter failed: \(error.localizedDescription, privacy: .public)")
+            showLoading(false)
             showError(error)
         }
     }
@@ -1749,7 +1811,12 @@ final class ReaderViewController: NSViewController {
                 }
                 return
             }
-            guard let self, let url = self.currentEPUBURL else { self?.renderCurrentContent(); return }
+            guard let self else { return }
+            if self.currentMode == .paginated {
+                self.reloadPagedAtCurrentOffset()
+                return
+            }
+            guard let url = self.currentEPUBURL else { self.renderCurrentContent(); return }
             // Capture current position first so the reload's baked-in restore
             // (scrollRestoreBootstrapJS in scroll mode, pendingPaginatedRestorePosition
             // in paginated mode -- both read from HistoryEntry) lands back where the
@@ -1857,11 +1924,11 @@ final class ReaderViewController: NSViewController {
     /// drive readerJS's debounced-scroll save path the way scroll mode's do.
     func flushPositionSave() {
         guard surface.persistsPosition, let url = currentEPUBURL else { return }
-        if surface is ChapterHostSurface {
-            if currentMode == .scroll {
-                flushPositionSaveSync()
-                return
-            }
+        if surface is ChapterHostSurface, currentMode == .scroll {
+            flushPositionSaveSync()
+            return
+        }
+        if currentMode == .paginated {
             let spineIndex = currentSpineIndex
             let js = """
                 (function() {
@@ -1870,7 +1937,8 @@ final class ReaderViewController: NSViewController {
                   return { resource: \(spineIndex), offset: o, fraction: f };
                 })()
                 """
-            webView.evaluateJavaScript(js, in: nil, in: .defaultClient) { [weak self] result in
+            let world = surface.pagerContentWorld ?? .page
+            webView.evaluateJavaScript(js, in: nil, in: world) { [weak self] result in
                 guard let self, case let .success(val) = result,
                     let pos = val as? [String: Any],
                     let offset = (pos["offset"] as? NSNumber)?.intValue,
@@ -1879,7 +1947,7 @@ final class ReaderViewController: NSViewController {
                 self.lastKnownPosition = (spineIndex, offset, fraction)
                 HistoryManager.shared.updatePosition(
                     url: url, spineIndex: spineIndex, characterOffset: offset, fraction: fraction)
-                if let pkg = self.currentPackage {
+                if self.surface is ChapterHostSurface, let pkg = self.currentPackage {
                     self.didReceiveProgress(pkg.progressPercent(resource: spineIndex, chapterFraction: fraction))
                 }
             }
@@ -2616,7 +2684,9 @@ extension ReaderViewController: WKNavigationDelegate {
         }
         if action.navigationType == .linkActivated {
             pushCurrentNavigationLocation()
-            if let url = action.request.url, handleHostedChapterLink(url) {
+            if let url = action.request.url,
+                handleHostedChapterLink(url) || handleFlowPagedChapterLink(url)
+            {
                 decisionHandler(.cancel)
                 return
             }
@@ -2635,10 +2705,31 @@ extension ReaderViewController: WKNavigationDelegate {
         decisionHandler(.allow)
     }
 
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        let elapsedMs = webLoadStartedAt.map { Int((CFAbsoluteTimeGetCurrent() - $0) * 1000) } ?? -1
+        let modeLabel = currentMode == .scroll ? "scroll" : "paginated"
+        Self.log.debug("webView didCommit: mode=\(modeLabel, privacy: .public) elapsedMs=\(elapsedMs)")
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        let elapsedMs = webLoadStartedAt.map { Int((CFAbsoluteTimeGetCurrent() - $0) * 1000) } ?? -1
+        webLoadStartedAt = nil
+        webContentRecoveryAttempts = 0
+        showLoading(false)
+        let modeLabel = currentMode == .scroll ? "scroll" : "paginated"
+        Self.log.info(
+            "webView didFinish: mode=\(modeLabel, privacy: .public) spine=\(self.currentSpineIndex) elapsedMs=\(elapsedMs)"
+        )
+        let currentCosmetics = ReaderCosmeticSettings.current(
+            from: SettingsManager.shared, language: currentPackage?.language
+        )
+        if lastBuiltCosmetics != currentCosmetics {
+            applyCosmeticCSSUpdate()
+        }
         if surface.didFinishNavigation(
             in: webView, paginationEngine: paginationEngine, colsPerScreen: SettingsManager.shared.colsPerScreen
         ) {
+            applyPendingPostLoadState()
             refreshBookmarkButton()
             return
         }
@@ -2649,12 +2740,6 @@ extension ReaderViewController: WKNavigationDelegate {
         // changed in the (synchronous build, async load) window it produced a color
         // flip after the correct colors had already painted. Only re-sync if
         // lastBuiltCosmetics actually disagrees with the current settings snapshot.
-        let currentCosmetics = ReaderCosmeticSettings.current(
-            from: SettingsManager.shared, language: currentPackage?.language
-        )
-        if lastBuiltCosmetics != currentCosmetics {
-            applyCosmeticCSSUpdate()
-        }
         switch currentMode {
         case .scroll:
             if let flow = surface as? FlowSurface {
@@ -2670,6 +2755,54 @@ extension ReaderViewController: WKNavigationDelegate {
         }
         applyPendingPostLoadState()
         refreshBookmarkButton()
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        handleWebNavigationFailure(error, provisional: false)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        handleWebNavigationFailure(error, provisional: true)
+    }
+
+    private func handleWebNavigationFailure(_ error: Error, provisional: Bool) {
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
+            Self.log.debug("webView navigation cancelled (provisional=\(provisional))")
+            return
+        }
+        let desc = error.localizedDescription
+        Self.log.error(
+            "webView navigation failed (provisional=\(provisional)): \(nsError.domain, privacy: .public) \(nsError.code) \(desc, privacy: .public)"
+        )
+        webLoadStartedAt = nil
+        showLoading(false)
+        showError(error)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        let modeLabel = currentMode == .scroll ? "scroll" : "paginated"
+        let attempt = webContentRecoveryAttempts + 1
+        Self.log.error(
+            "webView WebContent terminated: attempt=\(attempt) mode=\(modeLabel, privacy: .public) spine=\(self.currentSpineIndex)"
+        )
+        guard currentPackage != nil else { return }
+        guard webContentRecoveryAttempts < Self.maxWebContentRecoveryAttempts else {
+            showLoading(false)
+            showError(
+                NSError(
+                    domain: "HoneycrispWebKit",
+                    code: 1,
+                    userInfo: [
+                        NSLocalizedDescriptionKey:
+                            "WebKit content process terminated repeatedly while rendering this book.",
+                    ]
+                )
+            )
+            return
+        }
+        webContentRecoveryAttempts += 1
+        renderCurrentContent()
     }
 
     private func handleHostedChapterLink(_ url: URL) -> Bool {
@@ -2691,6 +2824,23 @@ extension ReaderViewController: WKNavigationDelegate {
                 }
             }
         }
+        return true
+    }
+
+    private func handleFlowPagedChapterLink(_ url: URL) -> Bool {
+        guard surface is FlowSurface,
+            currentMode == .paginated,
+            let pkg = currentPackage,
+            let fragment = url.fragment,
+            fragment.hasPrefix("hc-r")
+        else { return false }
+        let suffix = String(fragment.dropFirst("hc-r".count))
+        let parts = suffix.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+        guard let resource = Int(parts[0]), pkg.spineURLs.indices.contains(resource) else { return false }
+        let targetFragment = parts.count > 1 && !parts[1].isEmpty ? String(parts[1]) : nil
+        guard resource != currentSpineIndex || targetFragment != nil else { return false }
+        updateCurrentChapter(spineIndex: resource, fragment: targetFragment)
+        navigatePagedChapterLink(resource: resource, fragment: targetFragment, pkg: pkg)
         return true
     }
 

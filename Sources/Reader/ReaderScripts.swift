@@ -574,7 +574,13 @@ enum ReaderScripts {
           count += node.length;
         }
         var offset = matchedOffset !== null ? matchedOffset : 0;
-        var fraction = count > 0 ? Math.max(0, Math.min(1, offset / count)) : 0;
+        var fraction;
+        if (matchedOffset !== null && count > 0) {
+          fraction = Math.max(0, Math.min(1, offset / count));
+        } else {
+          var secRect = activeSection.getBoundingClientRect();
+          fraction = secRect.height > 0 ? Math.max(0, Math.min(1, (y - secRect.top) / secRect.height)) : 0;
+        }
         return { resource: resource, offset: offset, fraction: fraction };
       }
 

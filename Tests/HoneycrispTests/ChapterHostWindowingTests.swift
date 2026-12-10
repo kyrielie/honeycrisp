@@ -67,6 +67,20 @@ final class ChapterHostWindowingTests: XCTestCase {
             "the stylesheet names the attribute, so only an attribute with a value counts")
     }
 
+    func testPreparedChapterCacheEvictsLeastRecentlyUsed() {
+        let cache = PreparedChapterCache(capacity: 2)
+        let u1 = URL(fileURLWithPath: "/tmp/c1.xhtml")
+        let u2 = URL(fileURLWithPath: "/tmp/c2.xhtml")
+        let u3 = URL(fileURLWithPath: "/tmp/c3.xhtml")
+        cache.set(Data("one".utf8), for: u1)
+        cache.set(Data("two".utf8), for: u2)
+        XCTAssertEqual(cache.get(u1), Data("one".utf8), "accessing u1 refreshes its recency")
+        cache.set(Data("three".utf8), for: u3)
+        XCTAssertEqual(cache.get(u1), Data("one".utf8))
+        XCTAssertNil(cache.get(u2), "u2 was least recently used and evicted")
+        XCTAssertEqual(cache.get(u3), Data("three".utf8))
+    }
+
     // MARK: WebKit
 
     private func mount(chapters: Int, around index: Int) async throws -> ChapterHostWindowHarness {

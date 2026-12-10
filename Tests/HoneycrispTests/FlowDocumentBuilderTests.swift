@@ -193,7 +193,8 @@ final class FlowDocumentBuilderTests: XCTestCase {
 
         XCTAssertTrue(pagedHTML.contains("column-width: 300px"))
         XCTAssertTrue(pagedHTML.contains("visibility: hidden;"))
-        XCTAssertTrue(pagedHTML.contains("padding: 0 !important;"))
+        XCTAssertTrue(pagedHTML.contains("#content { max-width: none !important; margin: 0 !important; padding: 0 !important; }"))
+        XCTAssertFalse(pagedHTML.contains("body { padding: 0 !important; }"))
         XCTAssertTrue(pagedHTML.contains("data-resource=\"0\""))
         XCTAssertFalse(pagedHTML.contains("<script"))
 

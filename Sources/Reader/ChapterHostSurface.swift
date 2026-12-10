@@ -188,11 +188,15 @@ final class ChapterHostSurface {
         let firstSpineURL = servedFirstSpineURL
         let mediaTypes = servedMediaTypesByURL
         let userCSS = userCSS(for: cosmetics)
+        let cache = PreparedChapterCache(capacity: 16)
         schemeHandler.transform = { raw, fileURL in
             let normalized = fileURL.resolvingSymlinksInPath().standardizedFileURL
+            if let cached = cache.get(normalized) {
+                return cached
+            }
             let isFirst = (firstSpineURL == normalized)
             let mediaType = mediaTypes[normalized]
-            return ServedChapter.prepare(
+            let prepared = ServedChapter.prepare(
                 raw,
                 fileURL: fileURL,
                 isFirstSpineItem: isFirst,
@@ -201,6 +205,8 @@ final class ChapterHostSurface {
                 options: options,
                 userCSS: userCSS
             )
+            cache.set(prepared, for: normalized)
+            return prepared
         }
     }
 
@@ -395,5 +401,42 @@ final class ChapterHostSurface {
             arguments: ["resource": position.resource, "offset": position.offset], in: nil,
             contentWorld: .defaultClient)
         return (result as? NSNumber)?.boolValue ?? false
+    }
+}
+
+/// Bounded thread-safe LRU cache for prepared chapter HTML bytes within one cosmetic generation.
+final class PreparedChapterCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private let capacity: Int
+    private var entries: [URL: Data] = [:]
+    private var order: [URL] = []
+
+    init(capacity: Int) {
+        self.capacity = max(1, capacity)
+    }
+
+    func get(_ url: URL) -> Data? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let data = entries[url] else { return nil }
+        if let idx = order.firstIndex(of: url) {
+            order.remove(at: idx)
+            order.append(url)
+        }
+        return data
+    }
+
+    func set(_ data: Data, for url: URL) {
+        lock.lock()
+        defer { lock.unlock() }
+        if let idx = order.firstIndex(of: url) {
+            order.remove(at: idx)
+        }
+        entries[url] = data
+        order.append(url)
+        while order.count > capacity {
+            let oldest = order.removeFirst()
+            entries.removeValue(forKey: oldest)
+        }
     }
 }
