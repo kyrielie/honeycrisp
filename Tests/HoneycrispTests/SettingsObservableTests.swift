@@ -78,6 +78,39 @@ final class SettingsObservableTests: XCTestCase {
         XCTAssertEqual(observable.themes.count, initialCount)
     }
 
+    func testCustomToolbarColorTogglesAndMatchesPageBackground() {
+        let observable = ReaderSettingsObservable(settings: settings)
+        XCTAssertFalse(observable.hasCustomToolbarColor)
+        XCTAssertNil(settings.currentTheme.light.toolbar)
+
+        observable.hasCustomToolbarColor = true
+        XCTAssertTrue(observable.hasCustomToolbarColor)
+        XCTAssertEqual(settings.currentTheme.light.toolbar, settings.currentTheme.light.background)
+        XCTAssertEqual(settings.currentTheme.dark.toolbar, settings.currentTheme.dark.background)
+
+        observable.updateCurrentTheme { $0.light.toolbar = "#123456" }
+        XCTAssertEqual(settings.currentTheme.light.toolbar, "#123456")
+
+        observable.matchToolbarToBackground()
+        XCTAssertEqual(settings.currentTheme.light.toolbar, settings.currentTheme.light.background)
+
+        observable.hasCustomToolbarColor = false
+        XCTAssertNil(settings.currentTheme.light.toolbar)
+        XCTAssertNil(settings.currentTheme.dark.toolbar)
+    }
+
+    func testDefaultReadingModeDoesNotPostStructuralReloadNotification() {
+        var structuralFired = false
+        let token = NotificationCenter.default.addObserver(
+            forName: .readerStructuralSettingsChanged, object: nil, queue: nil
+        ) { _ in structuralFired = true }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        settings.defaultReadingMode = .paginated
+        XCTAssertFalse(structuralFired)
+        XCTAssertEqual(settings.defaultReadingMode, .paginated)
+    }
+
     func testPreviewFontNameExtractsFirstFamilyFromCSSStack() {
         XCTAssertEqual(
             ReaderSettingsObservable.previewFontName(for: "\"Iowan Old Style\", Georgia, serif"),

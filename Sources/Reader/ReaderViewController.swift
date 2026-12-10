@@ -1057,8 +1057,8 @@ final class ReaderViewController: NSViewController {
             systemSymbolName: isBookmarked ? "bookmark.fill" : "bookmark",
             accessibilityDescription: title
         )
-        // Accent tint when active so the filled bookmark icon clearly reads as toggled on.
-        bookmarkButton?.contentTintColor = isBookmarked ? .controlAccentColor : .labelColor
+        // Foreground tint in both states so bookmark.fill renders crisp white in dark mode and black in light mode.
+        bookmarkButton?.contentTintColor = .labelColor
         bookmarkButton?.toolTip = title
         bookmarkButton?.setAccessibilityLabel(title)
     }
@@ -1425,6 +1425,8 @@ final class ReaderViewController: NSViewController {
     /// currentMode even if the window is closed mid-transition.
     @objc func toggleReadingMode(_ sender: Any?) {
         guard let pkg = currentPackage else { return }
+        structuralSettingsDebounceTimer?.invalidate()
+        structuralSettingsDebounceTimer = nil
         stopAutoScroll()
         let goingTo: ReadingMode = currentMode == .scroll ? .paginated : .scroll
         SettingsManager.shared.defaultReadingMode = goingTo
@@ -1710,17 +1712,15 @@ final class ReaderViewController: NSViewController {
         }
     }
 
-    /// When the "Invisible" theme is active, blends the toolbar chrome seamlessly
-    /// with the background of the text so the toolbar becomes invisible.
+    /// Applies the active theme's custom toolbar/UI color (when configured) so
+    /// any theme can style its window chrome or blend seamlessly with page background.
     func updateWindowChromeForTheme() {
         guard let window = view.window else { return }
-        let theme = SettingsManager.shared.currentTheme
         let isBookOpen = (currentPackage != nil)
-        if theme.seedKey == "invisible" && isBookOpen {
+        if isBookOpen, let toolbarHex = SettingsManager.shared.effectiveToolbarCSS {
             window.titlebarAppearsTransparent = true
             window.titlebarSeparatorStyle = .none
-            let bgHex = SettingsManager.shared.effectiveBackgroundCSS
-            window.backgroundColor = SettingsManager.color(fromCSS: bgHex)
+            window.backgroundColor = SettingsManager.color(fromCSS: toolbarHex)
         } else {
             window.titlebarAppearsTransparent = false
             window.titlebarSeparatorStyle = .automatic
@@ -2283,7 +2283,7 @@ final class ReaderViewController: NSViewController {
             accessibilityDescription: "Float on top"
         )
         floatButton?.state = .off
-        floatButton?.contentTintColor = isFloating ? .controlAccentColor : .labelColor
+        floatButton?.contentTintColor = .labelColor
         floatButton?.toolTip = isFloating ? "Stop floating on top" : "Float on top"
     }
 

@@ -88,38 +88,42 @@ struct AppearanceSettingsSwiftUIView: View {
                 )
             )
 
-            colorRow(
-                title: "Light mode",
-                bg: lightColorBinding(\.background),
-                text: lightColorBinding(\.text),
-                link: lightColorBinding(\.link),
-                ratio: ReaderContrast.ratio(model.currentTheme.light.background, model.currentTheme.light.text)
-            )
+            Toggle("Custom toolbar / UI color", isOn: $model.hasCustomToolbarColor)
 
-            colorRow(
-                title: "Dark mode",
-                bg: darkColorBinding(\.background),
-                text: darkColorBinding(\.text),
-                link: darkColorBinding(\.link),
-                ratio: ReaderContrast.ratio(model.currentTheme.dark.background, model.currentTheme.dark.text)
-            )
+            colorRow(title: "Light mode", isDark: false)
+            colorRow(title: "Dark mode", isDark: true)
+
+            if model.hasCustomToolbarColor {
+                HStack {
+                    Text("Match toolbar to page background for a seamless borderless look.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    Button("Match Page Background") {
+                        model.matchToolbarToBackground()
+                    }
+                }
+            }
         }
     }
 
-    private func colorRow(
-        title: String,
-        bg: Binding<Color>,
-        text: Binding<Color>,
-        link: Binding<Color>,
-        ratio: Double
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 14) {
+    private func colorRow(title: String, isDark: Bool) -> some View {
+        let colors = isDark ? model.currentTheme.dark : model.currentTheme.light
+        let ratio = ReaderContrast.ratio(colors.background, colors.text)
+        let bg = isDark ? darkColorBinding(\.background) : lightColorBinding(\.background)
+        let textColor = isDark ? darkColorBinding(\.text) : lightColorBinding(\.text)
+        let linkColor = isDark ? darkColorBinding(\.link) : lightColorBinding(\.link)
+        let toolbarColor = isDark ? darkToolbarBinding : lightToolbarBinding
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 12) {
                 Text(title)
-                    .frame(width: 82, alignment: .leading)
-                ColorPicker("Background", selection: bg, supportsOpacity: false)
-                ColorPicker("Text", selection: text, supportsOpacity: false)
-                ColorPicker("Link", selection: link, supportsOpacity: false)
+                    .frame(width: 76, alignment: .leading)
+                ColorPicker("Page", selection: bg, supportsOpacity: false)
+                ColorPicker("Text", selection: textColor, supportsOpacity: false)
+                ColorPicker("Link", selection: linkColor, supportsOpacity: false)
+                if model.hasCustomToolbarColor {
+                    ColorPicker("Toolbar", selection: toolbarColor, supportsOpacity: false)
+                }
             }
             if ratio < ReaderContrast.minimumTextRatio {
                 Text(String(format: "Low contrast (%.1f:1). Recommended minimum is 4.5:1.", ratio))
@@ -291,6 +295,32 @@ extension AppearanceSettingsSwiftUIView {
             set: { newColor in
                 let hex = ReaderSettingsObservable.cssHex(from: newColor)
                 model.updateCurrentTheme { $0.dark[keyPath: keyPath] = hex }
+            }
+        )
+    }
+
+    private var lightToolbarBinding: Binding<Color> {
+        Binding(
+            get: {
+                let hex = model.currentTheme.light.toolbar ?? model.currentTheme.light.background
+                return ReaderSettingsObservable.swiftUIColor(fromCSS: hex)
+            },
+            set: { newColor in
+                let hex = ReaderSettingsObservable.cssHex(from: newColor)
+                model.updateCurrentTheme { $0.light.toolbar = hex }
+            }
+        )
+    }
+
+    private var darkToolbarBinding: Binding<Color> {
+        Binding(
+            get: {
+                let hex = model.currentTheme.dark.toolbar ?? model.currentTheme.dark.background
+                return ReaderSettingsObservable.swiftUIColor(fromCSS: hex)
+            },
+            set: { newColor in
+                let hex = ReaderSettingsObservable.cssHex(from: newColor)
+                model.updateCurrentTheme { $0.dark.toolbar = hex }
             }
         )
     }

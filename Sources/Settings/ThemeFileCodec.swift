@@ -41,12 +41,16 @@ enum ThemeFileCodec {
             light: ThemeColorSet(
                 background: ReaderCSSSanitizer.hexColor(rawTheme.light.background, fallback: ReaderCSSSanitizer.fallbackBackground),
                 text: ReaderCSSSanitizer.hexColor(rawTheme.light.text, fallback: ReaderCSSSanitizer.fallbackText),
-                link: ReaderCSSSanitizer.hexColor(rawTheme.light.link, fallback: ReaderCSSSanitizer.fallbackLink)
+                link: ReaderCSSSanitizer.hexColor(rawTheme.light.link, fallback: ReaderCSSSanitizer.fallbackLink),
+                toolbar: rawTheme.light.toolbar.map {
+                    ReaderCSSSanitizer.hexColor($0, fallback: ReaderCSSSanitizer.fallbackBackground)
+                }
             ),
             dark: ThemeColorSet(
                 background: ReaderCSSSanitizer.hexColor(rawTheme.dark.background, fallback: "#1e1e1e"),
                 text: ReaderCSSSanitizer.hexColor(rawTheme.dark.text, fallback: "#eeeeee"),
-                link: ReaderCSSSanitizer.hexColor(rawTheme.dark.link, fallback: "#6ba8ff")
+                link: ReaderCSSSanitizer.hexColor(rawTheme.dark.link, fallback: "#6ba8ff"),
+                toolbar: rawTheme.dark.toolbar.map { ReaderCSSSanitizer.hexColor($0, fallback: "#1e1e1e") }
             ),
             fontFamily: ReaderCSSSanitizer.fontFamily(rawTheme.fontFamily),
             fontSizePercent: ReaderCSSSanitizer.fontSizePercent(rawTheme.fontSizePercent),

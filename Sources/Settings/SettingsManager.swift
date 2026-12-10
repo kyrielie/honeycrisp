@@ -69,6 +69,14 @@ struct ThemeColorSet: Codable, Equatable {
     var background: String
     var text: String
     var link: String
+    var toolbar: String?
+
+    init(background: String, text: String, link: String, toolbar: String? = nil) {
+        self.background = background
+        self.text = text
+        self.link = link
+        self.toolbar = toolbar
+    }
 }
 
 enum ThemeTextAlignment: String, Codable, CaseIterable, Equatable {
@@ -228,11 +236,15 @@ struct ThemeExport: Codable {
             light: ThemeColorSet(
                 background: ReaderCSSSanitizer.hexColor(theme.light.background, fallback: ReaderCSSSanitizer.fallbackBackground),
                 text: ReaderCSSSanitizer.hexColor(theme.light.text, fallback: ReaderCSSSanitizer.fallbackText),
-                link: ReaderCSSSanitizer.hexColor(theme.light.link, fallback: ReaderCSSSanitizer.fallbackLink)),
+                link: ReaderCSSSanitizer.hexColor(theme.light.link, fallback: ReaderCSSSanitizer.fallbackLink),
+                toolbar: theme.light.toolbar.map {
+                    ReaderCSSSanitizer.hexColor($0, fallback: ReaderCSSSanitizer.fallbackBackground)
+                }),
             dark: ThemeColorSet(
                 background: ReaderCSSSanitizer.hexColor(theme.dark.background, fallback: "#1e1e1e"),
                 text: ReaderCSSSanitizer.hexColor(theme.dark.text, fallback: "#eeeeee"),
-                link: ReaderCSSSanitizer.hexColor(theme.dark.link, fallback: "#6ba8ff")),
+                link: ReaderCSSSanitizer.hexColor(theme.dark.link, fallback: "#6ba8ff"),
+                toolbar: theme.dark.toolbar.map { ReaderCSSSanitizer.hexColor($0, fallback: "#1e1e1e") }),
             fontFamily: ReaderCSSSanitizer.fontFamily(theme.fontFamily),
             fontSizePercent: ReaderCSSSanitizer.fontSizePercent(theme.fontSizePercent),
             lineHeight: ReaderCSSSanitizer.lineHeight(theme.lineHeight),
@@ -368,8 +380,8 @@ final class SettingsManager {
             isDefault: true, seedKey: "paper"),
         Theme(
             name: "Invisible",
-            light: ThemeColorSet(background: "#ffffff", text: "#000000", link: "#0068da"),
-            dark: ThemeColorSet(background: "#18181a", text: "#e8e8e8", link: "#5aa9ff"),
+            light: ThemeColorSet(background: "#ffffff", text: "#000000", link: "#0068da", toolbar: "#ffffff"),
+            dark: ThemeColorSet(background: "#18181a", text: "#e8e8e8", link: "#5aa9ff", toolbar: "#18181a"),
             fontFamily: FontPresets.all.first { $0.id == "system" }!.cssStack,
             isDefault: true, seedKey: "invisible"),
         Theme(
@@ -576,6 +588,13 @@ final class SettingsManager {
     var effectiveTextCSS: String { effectiveColorSet.text }
     var effectiveLinkCSS: String { effectiveColorSet.link }
 
+    /// Optional toolbar/window chrome hex color for the current theme and system appearance.
+    /// Falls back to `effectiveBackgroundCSS` for legacy saved "invisible" themes without an explicit toolbar field.
+    var effectiveToolbarCSS: String? {
+        if let toolbar = effectiveColorSet.toolbar { return toolbar }
+        return currentTheme.seedKey == "invisible" ? effectiveColorSet.background : nil
+    }
+
     /// Persists an edited/renamed/recolored theme back into the list, matched by id.
     func updateTheme(_ theme: Theme) {
         var list = themes
@@ -720,7 +739,7 @@ final class SettingsManager {
     /// not read from or written to HistoryEntry.
     var defaultReadingMode: ReadingMode {
         get { ReadingMode(rawValue: defaults.integer(forKey: "readerDefaultReadingMode")) ?? .scroll }
-        set { defaults.set(newValue.rawValue, forKey: "readerDefaultReadingMode"); notifyStructuralChange() }
+        set { defaults.set(newValue.rawValue, forKey: "readerDefaultReadingMode"); notifyChange() }
     }
 
     var autoScrollSpeed: Double {

@@ -241,11 +241,39 @@ final class ReaderSettingsObservable: ObservableObject {
 extension ReaderSettingsObservable {
     // MARK: - Actions & Theme Management
 
+    var hasCustomToolbarColor: Bool {
+        get {
+            let theme = currentTheme
+            return theme.light.toolbar != nil || theme.dark.toolbar != nil
+        }
+        set {
+            updateCurrentTheme { theme in
+                if newValue {
+                    theme.light.toolbar = theme.light.toolbar ?? theme.light.background
+                    theme.dark.toolbar = theme.dark.toolbar ?? theme.dark.background
+                } else {
+                    theme.light.toolbar = nil
+                    theme.dark.toolbar = nil
+                }
+            }
+        }
+    }
+
+    func matchToolbarToBackground() {
+        updateCurrentTheme { theme in
+            theme.light.toolbar = theme.light.background
+            theme.dark.toolbar = theme.dark.background
+        }
+    }
+
     func switchReadingMode(to mode: ReadingMode) {
-        guard settings.defaultReadingMode != mode else { return }
         if let frontmost = NSApp.orderedWindows.lazy.compactMap({ $0.contentViewController as? ReaderViewController }).first {
-            frontmost.toggleReadingMode(nil)
-        } else {
+            if frontmost.currentMode != mode {
+                frontmost.toggleReadingMode(nil)
+            } else if settings.defaultReadingMode != mode {
+                settings.defaultReadingMode = mode
+            }
+        } else if settings.defaultReadingMode != mode {
             settings.defaultReadingMode = mode
         }
     }
