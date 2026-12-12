@@ -5,7 +5,7 @@ import XCTest
 @testable import Honeycrisp
 
 /// Roadmap M3 / contract C4, proven in WebKit: a chapter served through `EPUBResourceSchemeHandler` with
-/// the book's own stylesheet plus `ChapterHostCSS`. The web view is a plain one with JavaScript on; the
+/// the book's own stylesheet plus `ReaderCSS`. The web view is a plain one with JavaScript on; the
 /// cascade does not depend on JavaScript and these tests must not depend on assumption A1 (client-world
 /// scripts with content JS off), which pass 6 covers.
 @MainActor
@@ -152,8 +152,8 @@ final class ChapterHostCascadeTests: XCTestCase {
         removeParagraphIndents: Bool = false
     ) async throws -> WKWebView {
         handler = EPUBResourceSchemeHandler(rootFolder: root)
-        handler.appResources[ServedChapter.readerStylesheetPath] = Data(ChapterHostCSS.stylesheet.utf8)
-        let userCSS = ChapterHostCSS.userBlock(cosmetics, removeParagraphIndents: removeParagraphIndents)
+        handler.appResources[ServedChapter.readerStylesheetPath] = Data(ReaderCSS.stylesheet.utf8)
+        let userCSS = ReaderCSS.userBlock(cosmetics, removeParagraphIndents: removeParagraphIndents)
         handler.transform = { data, _ in ServedChapter.prepare(data, language: "en", userCSS: userCSS) }
 
         let configuration = WKWebViewConfiguration()

@@ -744,13 +744,13 @@ final class SettingsManager {
         set { defaults.set(newValue.rawValue, forKey: "readerDefaultReadingMode"); notifyChange() }
     }
 
-    /// Selected flowing reader engine for side-by-side evaluation.
-    /// Overridden by `HONEYCRISP_FLOW_ENGINE` (or `HONEYCRISP_LEGACY_FLOW=1`) when set in the environment.
+    /// Selected scroll-mode loading engine (`Dynamic`, `Full Book`, or `One Chapter at a Time`).
+    /// Overridden by `HONEYCRISP_FLOW_ENGINE` when set in the environment. Paginated mode ignores this setting.
     var flowEngine: FlowEngineKind {
         get {
             guard let raw = defaults.string(forKey: "readerFlowEngine"),
                 let kind = FlowEngineKind(rawValue: raw)
-            else { return .chapterHost }
+            else { return .windowedDOM }
             return kind
         }
         set {
@@ -1091,7 +1091,7 @@ final class SettingsManager {
             speechHighlightWord = true
             speechFollow = true
             defaultReadingMode = .scroll
-            flowEngine = .chapterHost
+            flowEngine = .windowedDOM
             colsPerScreen = .one
             newBookOpensIn = .newWindow
             resetReaderToDefaultsBody()

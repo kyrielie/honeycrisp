@@ -14,10 +14,10 @@ import XCTest
 /// script message handlers and user scripts, so absolute times are a floor, not the app's real number.
 ///
 /// The chapter host is measured with the same generator, run count, median and footprint helpers
-/// (`testHostOpen...`): `ChapterHostSurface.attach` plus `loadWindow` (the shell and three chapters as
+/// (`testHostOpen...`): `FlowSurfaceController.attach` plus `loadWindow` (the shell and three chapters as
 /// iframes) until the main frame finishes, then `scrollHeight` forced on every mounted chapter document.
 /// The host runs in a web view configured as `ReaderViewController.loadView` does for the flag: own
-/// content controller, `ChapterHostSurface.install`.
+/// content controller, `FlowSurfaceController.install`.
 ///
 /// Nothing here asserts a budget. Each test asserts only that the fixture is real (merged: chapter count
 /// and non-zero layout height; host: the right three chapters mounted, sized, error free) and writes its
@@ -200,7 +200,7 @@ final class ReaderBaselineTests: XCTestCase {
     private func openHostOnce(package: EPUBPackage, center: Int) async throws -> HostSample {
         let footprintBefore = Self.appFootprintBytes()
 
-        let surface = ChapterHostSurface()
+        let surface = FlowSurfaceController(engineKind: .windowedDOM)
         let configuration = WKWebViewConfiguration()
         // Same order as `ReaderViewController.loadView`: own controller first, then the surface installs.
         configuration.userContentController = WKUserContentController()
@@ -212,20 +212,19 @@ final class ReaderBaselineTests: XCTestCase {
 
         let openStart = ContinuousClock.now
         surface.attach(package: package, cosmetics: Self.cosmetics)
-        try surface.loadWindow(around: center, in: package, into: webView)
+        try surface.loadWindow(around: center, in: package, into: webView, restoring: nil)
         await fulfillment(of: [loaded], timeout: 180)
         XCTAssertNil(delegate.error)
         // Reading scrollHeight forces layout of every mounted chapter document.
         let probe = try await webView.evaluateJavaScript("""
-            JSON.stringify(Array.prototype.map.call(document.querySelectorAll('iframe.hc-frame'), function (f) {
-              var d = f.contentDocument;
-              var h = d ? d.querySelector('h2') : null;
+            JSON.stringify(Array.prototype.map.call(document.querySelectorAll('section.hc-chapter[data-hc-mounted="1"]'), function (s) {
+              var h = s.querySelector('h2');
               return {
-                resource: Number(f.getAttribute('data-resource')),
+                resource: Number(s.getAttribute('data-resource')),
                 heading: h ? h.textContent : '',
-                height: d && d.documentElement ? d.documentElement.scrollHeight : 0,
-                paragraphs: d ? d.querySelectorAll('p').length : 0,
-                error: f.getAttribute('data-hc-error')
+                height: Math.round(s.getBoundingClientRect().height),
+                paragraphs: s.querySelectorAll('p').length,
+                error: s.getAttribute('data-hc-error')
               };
             }));
             """)

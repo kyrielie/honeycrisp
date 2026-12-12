@@ -7,7 +7,7 @@ import XCTest
 /// (`ReaderViewController.toggleHostedReadingMode`) has no automated test.
 @MainActor
 final class ChapterHostPagedToggleTests: XCTestCase {
-    private var harness: ChapterHostWindowHarness?
+    private var harness: FlowSurfaceTestHarness?
 
     override func tearDown() async throws {
         harness?.tearDown()
@@ -26,12 +26,12 @@ final class ChapterHostPagedToggleTests: XCTestCase {
             """
     }
 
-    private func client(_ harness: ChapterHostWindowHarness, _ body: String) async throws -> Any? {
+    private func client(_ harness: FlowSurfaceTestHarness, _ body: String) async throws -> Any? {
         try await harness.webView.callAsyncJavaScript(body, arguments: [:], in: nil, contentWorld: .defaultClient)
     }
 
     /// 20 characters of body text from `offset` (same text-node walk), read in the paged document.
-    private func pagedSnippet(_ offset: Int, in harness: ChapterHostWindowHarness) async throws -> String {
+    private func pagedSnippet(_ offset: Int, in harness: FlowSurfaceTestHarness) async throws -> String {
         try await harness.evaluate(
             """
             (function () {
@@ -43,7 +43,7 @@ final class ChapterHostPagedToggleTests: XCTestCase {
     }
 
     /// 'yes' when the character at `offset` has a box inside the visible page of the paged document.
-    private func pagedOnScreen(_ offset: Int, in harness: ChapterHostWindowHarness) async throws -> String {
+    private func pagedOnScreen(_ offset: Int, in harness: FlowSurfaceTestHarness) async throws -> String {
         try await harness.evaluate(
             """
             (function () {
@@ -63,32 +63,31 @@ final class ChapterHostPagedToggleTests: XCTestCase {
 
     /// 20 characters from `offset` in the scroll window's frame for `resource`, and whether that character is
     /// inside the window's visible height ('yes' or 'no'), as `snippet|visible`.
-    private func shellState(_ offset: Int, resource: Int, in harness: ChapterHostWindowHarness) async throws -> String {
+    private func shellState(_ offset: Int, resource: Int, in harness: FlowSurfaceTestHarness) async throws -> String {
         try await harness.evaluate(
             """
             (function () {
-              var f = document.querySelector('iframe.hc-frame[data-resource="\(resource)"]');
-              if (!f || !f.contentDocument || !f.contentDocument.body) { return 'noframe'; }
-              var d = f.contentDocument;
-              var walker = d.createTreeWalker(d.body, NodeFilter.SHOW_TEXT, null), all = '', rem = \(offset), found = null, local = 0, n;
+              var s = document.querySelector('section.hc-chapter[data-resource="\(resource)"][data-hc-mounted="1"]');
+              if (!s) { return 'nosection'; }
+              var walker = document.createTreeWalker(s, NodeFilter.SHOW_TEXT, null), all = '', rem = \(offset), found = null, local = 0, n;
               while ((n = walker.nextNode()) !== null) {
                 if (found === null && rem < n.length) { found = n; local = rem; }
                 rem -= n.length;
                 all += n.data;
               }
               if (!found) { return 'missing'; }
-              var r = d.createRange(); r.setStart(found, local); r.setEnd(found, local + 1);
+              var r = document.createRange(); r.setStart(found, local); r.setEnd(found, local + 1);
               var rects = r.getClientRects();
-              var top = rects.length ? f.getBoundingClientRect().top + rects[0].top : -1;
+              var top = rects.length ? rects[0].top : -1;
               return all.substr(\(offset), 20) + '|' + (top >= 0 && top < window.innerHeight ? 'yes' : 'no');
             })()
             """)
     }
 
     func testOffsetFromShellOpensPagedOnTheSameText() async throws {
-        let made = try await ChapterHostWindowHarness.make(in: self, chapterXHTML: Self.longChapter)
+        let made = try await FlowSurfaceTestHarness.make(in: self, chapterXHTML: Self.longChapter)
         harness = made
-        var position: ChapterHostSurface.Position?
+        var position: FlowPosition?
         for _ in 0..<100 {
             position = try? await made.surface.firstVisiblePosition(in: made.webView)
             if position != nil { break }
@@ -99,7 +98,7 @@ final class ChapterHostPagedToggleTests: XCTestCase {
         let shellSnippet = String(before.split(separator: "|", omittingEmptySubsequences: false).first ?? "")
 
         _ = try await made.evaluate("document.documentElement.setAttribute('data-old', '1'); 'ok'")
-        let target = ChapterHostPaging.restore(for: read)
+        let target = ReaderPaging.restore(for: read)
         try made.surface.loadPaged(
             resource: target.resource, in: made.package, into: made.webView, geometry: .harnessFixture,
             restore: target.restore)
@@ -117,7 +116,7 @@ final class ChapterHostPagedToggleTests: XCTestCase {
     }
 
     func testPagedOffsetReopensTheScrollWindowOnTheSameText() async throws {
-        let made = try await ChapterHostWindowHarness.makePaged(
+        let made = try await FlowSurfaceTestHarness.makePaged(
             in: self, resource: 2, restore: .start, chapterXHTML: Self.longChapter)
         harness = made
         for _ in 0..<100 {
@@ -131,7 +130,7 @@ final class ChapterHostPagedToggleTests: XCTestCase {
         XCTAssertGreaterThan(offset, 0)
         let pagedText = try await pagedSnippet(offset, in: made)
 
-        let target = ChapterHostPaging.toScroll(index: 2, offset: offset, count: made.package.spineURLs.count)
+        let target = ReaderPaging.toScroll(index: 2, offset: offset, count: made.package.spineURLs.count)
         guard case .position(let position) = target.restore else { return XCTFail("a position restore") }
         try made.surface.loadWindow(around: target.index, in: made.package, into: made.webView, restoring: .position(position))
         var state = ""

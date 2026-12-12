@@ -4,52 +4,24 @@ import XCTest
 
 @MainActor
 final class FlowingSurfaceTests: XCTestCase {
-    func testChapterHostSurfaceProperties() {
-        let host = ChapterHostSurface()
-        let surface: FlowingSurface = host
-
-        XCTAssertEqual(surface.pagerContentWorld, .defaultClient)
-        XCTAssertTrue(surface.supportsBookmarks)
-        XCTAssertTrue(surface.persistsProgress)
-        XCTAssertTrue(surface.persistsPosition)
-        XCTAssertTrue(surface.requiresEngineReadyForSpineNavigation)
-        XCTAssertTrue(surface.managesScrollWindow)
-        XCTAssertTrue(surface.managesPagedChapter)
-        XCTAssertTrue(surface.handlesReadingModeToggle)
-        XCTAssertTrue(surface.handlesStructuralReload)
-        XCTAssertTrue(surface.handlesPaginatedResize)
+    func testFlowSurfaceControllerConformsAcrossAllEngineKinds() {
+        for kind in FlowEngineKind.allCases {
+            let controller = FlowSurfaceController(engineKind: kind)
+            let surface: FlowingSurface = controller
+            XCTAssertEqual(surface.engineKind, kind)
+        }
     }
 
-    func testChapterHostSurfaceTargetForPaginatedRestoreConsumesPending() {
-        let host = ChapterHostSurface()
-        let surface: FlowingSurface = host
+    func testFlowSurfaceControllerPendingRestoreLifecycle() {
+        let controller = FlowSurfaceController(engineKind: .windowedDOM)
+        controller.pendingRestore = .position(FlowPosition(resource: 4, offset: 120))
+        let target = ReaderPaging.pagedTarget(for: controller.pendingRestore, fallbackIndex: 0, count: 10)
+        XCTAssertEqual(target.index, 4)
+        XCTAssertEqual(target.restore, .characterOffset(120))
 
-        host.pendingRestore = .position(ChapterHostSurface.Position(resource: 4, offset: 120))
-        let target = surface.targetForPaginatedRestore(fallbackIndex: 0, count: 10)
-
-        XCTAssertNotNil(target)
-        XCTAssertEqual(target?.index, 4)
-        XCTAssertEqual(target?.restore, .characterOffset(120))
-        XCTAssertNil(host.pendingRestore, "targetForPaginatedRestore must clear pendingRestore after consuming it")
-    }
-
-    func testChapterHostSurfaceFallbackWhenPendingRestoreIsNil() {
-        let host = ChapterHostSurface()
-        let surface: FlowingSurface = host
-
-        host.pendingRestore = nil
-        let target = surface.targetForPaginatedRestore(fallbackIndex: 2, count: 5)
-
-        XCTAssertNotNil(target)
-        XCTAssertEqual(target?.index, 2)
-        XCTAssertEqual(target?.restore, .start)
-    }
-
-    func testChapterHostSurfaceDidFinishNavigationHandled() {
-        let host = ChapterHostSurface()
-        let surface: FlowingSurface = host
-
-        let handled = surface.didFinishNavigation(in: WKWebView(), paginationEngine: nil, colsPerScreen: .one)
-        XCTAssertFalse(handled)
+        controller.pendingRestore = nil
+        let fallback = ReaderPaging.pagedTarget(for: controller.pendingRestore, fallbackIndex: 2, count: 5)
+        XCTAssertEqual(fallback.index, 2)
+        XCTAssertEqual(fallback.restore, .start)
     }
 }

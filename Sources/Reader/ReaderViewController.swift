@@ -101,14 +101,13 @@ final class ReaderViewController: NSViewController {
     private var resizeDebounceTimer: Timer?
     /// Flag mode: the column geometry of the paged chapter on screen, so a layout pass that changed nothing
     /// does not reload it.
-    private var lastHostedPagedGeometry: ChapterHostPagedGeometry?
+    private var lastHostedPagedGeometry: FlowPagedGeometry?
     private var pendingPaginatedRestorePosition: RestorePosition = .start
 
     /// Set just before switching from paginated mode to scroll mode, so
     /// scrollRestoreBootstrapJS (baked into buildScrollHTML) can seek to the
     /// live paginated position instead of falling back to the possibly-stale
     /// persisted HistoryEntry offset. Consumed and cleared on use.
-    private var pendingScrollRestore: (spineIndex: Int, fraction: Double)?
     /// Initial scroll-mode landing point when the user opted to skip an
     /// explicitly identified EPUB cover. Consumed once during first render.
     private var pendingInitialScrollSpineIndex: Int?
@@ -391,40 +390,19 @@ final class ReaderViewController: NSViewController {
     // MARK: - Security
 
     private func makeSurface(for kind: FlowEngineKind, into configuration: WKWebViewConfiguration) -> FlowingSurface {
-        switch kind {
-        case .flowSurface:
-            let flow = FlowSurface()
-            flow.install(into: configuration)
-            flow.onProgress = { [weak self] pct in self?.didReceiveProgress(pct) }
-            flow.onPosition = { [weak self] resource, offset, fraction in
-                self?.didReceiveFlowPosition(resource: resource, offset: offset, fraction: fraction)
-            }
-            flow.onPageInfo = { [weak self] page, totalPages, spineIndex, spineCount in
-                self?.didReceiveScrollPageInfo(
-                    page: page, totalPages: totalPages, spineIndex: spineIndex, spineCount: spineCount)
-            }
-            flow.onPageAction = { [weak self] forward in self?.didReceivePageAction(forward: forward) }
-            flow.onPositionUpdate = { [weak self] col, total in
-                self?.didReceivePositionUpdate(column: col, totalColumns: total)
-            }
-            return flow
-        case .chapterHost, .windowedDOM, .singleChapter:
-            let host: HostedFlowSurface
-            switch kind {
-            case .windowedDOM: host = WindowedFlowSurface()
-            case .singleChapter: host = SingleChapterFlowSurface()
-            default: host = ChapterHostSurface()
-            }
-            host.install(into: configuration)
-            host.onPositionChange = { [weak self] position, page, pages in
-                self?.didReceiveHostPosition(position, chapterPage: page, chapterPages: pages)
-            }
-            host.onPageAction = { [weak self] forward in self?.navigateSpine(forward: forward) }
-            host.onPagerPosition = { [weak self] column, total in
-                self?.didReceivePositionUpdate(column: column, totalColumns: total)
-            }
-            return host
+        let controller = FlowSurfaceController(engineKind: kind)
+        controller.install(into: configuration)
+        controller.onPositionChange = { [weak self] position, page, pages in
+            self?.didReceiveHostPosition(position, chapterPage: page, chapterPages: pages)
         }
+        controller.onPageAction = { [weak self] forward in self?.navigateSpine(forward: forward) }
+        controller.onPagerPosition = { [weak self] column, total in
+            self?.didReceivePositionUpdate(column: column, totalColumns: total)
+        }
+        controller.onLargeBookNotice = { notice in
+            Self.log.notice("\(notice, privacy: .public)")
+        }
+        return controller
     }
 
     private func buildWebView(for kind: FlowEngineKind) -> ReaderWebView {
@@ -443,7 +421,7 @@ final class ReaderViewController: NSViewController {
         view.setValue(false, forKey: "drawsBackground")
         view.readerViewController = self
 
-        paginationEngine = PaginationEngine(webView: view, contentWorld: surface.pagerContentWorld)
+        paginationEngine = PaginationEngine(webView: view, contentWorld: .defaultClient)
         paginationEngine?.spineDidLoad = { [weak self] totalCols in
             guard let self else { return }
             self.paginatedTotalColumns = totalCols
@@ -464,37 +442,19 @@ final class ReaderViewController: NSViewController {
     @objc private func handleFlowEngineChanged() {
         let targetKind = FlowEngineKind.resolved(settingsValue: SettingsManager.shared.flowEngine)
         guard targetKind != surface.engineKind else { return }
+        surface.engineKind = targetKind
+        // Paginated mode unconditionally uses ChapterDocumentStrategy(.columns); no reload needed.
+        guard currentMode == .scroll else { return }
         stopAutoScroll()
         stopSpeech()
-        let savedResource = currentMode == .scroll ? activeScrollSpineIndex : currentSpineIndex
+        let savedResource = activeScrollSpineIndex
         let savedOffset = currentFlowOffset
         let savedFraction = lastKnownPosition?.fraction ?? 0
-
-        let oldWebView = webView
-        oldWebView?.navigationDelegate = nil
-        oldWebView?.stopLoading()
-        oldWebView?.removeFromSuperview()
-
-        let newWebView = buildWebView(for: targetKind)
-        webView = newWebView
-        newWebView.translatesAutoresizingMaskIntoConstraints = false
-        contentContainer.addSubview(newWebView, positioned: .below, relativeTo: loadingIndicator)
-        NSLayoutConstraint.activate([
-            newWebView.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
-            newWebView.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
-            newWebView.topAnchor.constraint(equalTo: contentContainer.topAnchor),
-            newWebView.bottomAnchor.constraint(equalTo: contentContainer.bottomAnchor),
-        ])
-
         updateScrollWheelMonitor()
         guard currentPackage != nil else { return }
-        if let host = surface as? HostedFlowSurface {
-            host.pendingRestore = savedOffset > 0
-                ? .position(ChapterHostSurface.Position(resource: savedResource, offset: savedOffset))
-                : .fraction(resource: savedResource, fraction: savedFraction)
-        } else {
-            pendingScrollRestore = (savedResource, savedFraction)
-        }
+        surface.pendingRestore = savedOffset > 0
+            ? .position(FlowPosition(resource: savedResource, offset: savedOffset))
+            : .fraction(resource: savedResource, fraction: savedFraction)
         renderCurrentContent()
     }
 
@@ -680,16 +640,15 @@ final class ReaderViewController: NSViewController {
         case .offset(let resource, let offset):
             if offset > 0 {
                 pendingPaginatedRestorePosition = .characterOffset(offset)
-                (surface as? HostedFlowSurface)?.pendingRestore = .position(
-                    ChapterHostSurface.Position(resource: resource, offset: offset))
+                surface.pendingRestore = .position(FlowPosition(resource: resource, offset: offset))
             } else if currentMode == .paginated {
                 pendingPaginatedRestorePosition = .start
             } else {
-                (surface as? HostedFlowSurface)?.pendingRestore = .start
+                surface.pendingRestore = .start
             }
         case .fraction(let resource, let fraction):
             pendingPaginatedRestorePosition = .fraction(fraction)
-            (surface as? HostedFlowSurface)?.pendingRestore = .fraction(resource: resource, fraction: fraction)
+            surface.pendingRestore = .fraction(resource: resource, fraction: fraction)
         }
     }
 
@@ -699,21 +658,18 @@ final class ReaderViewController: NSViewController {
         case .scroll:
             renderScrollContent(pkg: pkg)
         case .paginated:
-            if let target = surface.targetForPaginatedRestore(fallbackIndex: currentSpineIndex, count: pkg.spineURLs.count) {
-                loadSpineItem(index: target.index, restorePosition: target.restore, pkg: pkg)
-                return
-            }
-            loadSpineItem(index: currentSpineIndex, restorePosition: pendingPaginatedRestorePosition, pkg: pkg)
+            let target = ReaderPaging.pagedTarget(
+                for: surface.pendingRestore, fallbackIndex: currentSpineIndex, count: pkg.spineURLs.count)
+            surface.pendingRestore = nil
+            loadSpineItem(index: target.index, restorePosition: target.restore, pkg: pkg)
         }
     }
 
-    /// Flag mode (chapter host spike): the current chapter and its neighbours as isolated documents in a
-    /// shell page. Nothing is written to `HistoryManager`; the spike has no position, progress or
-    /// bookmark support.
-    private func renderHostedChapter(_ host: HostedFlowSurface, pkg: EPUBPackage) {
+    private func renderScrollContent(pkg: EPUBPackage) {
         let cosmetics = ReaderCosmeticSettings.current(from: SettingsManager.shared, language: pkg.language)
         lastBuiltCosmetics = cosmetics
-        host.attach(
+        if surface.engineKind == .flowSurface { showLoading(true) }
+        surface.attach(
             package: pkg,
             cosmetics: cosmetics,
             options: ChapterTransformOptions.current(from: SettingsManager.shared),
@@ -721,108 +677,14 @@ final class ReaderViewController: NSViewController {
         )
         let index = min(max(activeScrollSpineIndex, 0), max(0, pkg.spineURLs.count - 1))
         do {
-            let restore = host.pendingRestore ?? .start
-            host.pendingRestore = nil
+            let restore = surface.pendingRestore ?? .start
+            surface.pendingRestore = nil
             webLoadStartedAt = CFAbsoluteTimeGetCurrent()
-            try host.loadWindow(around: index, in: pkg, into: webView, restoring: restore)
+            try surface.loadWindow(around: index, in: pkg, into: webView, restoring: restore)
         } catch {
+            showLoading(false)
             showError(error)
         }
-    }
-
-    private func renderFlowContent(_ flow: FlowSurface, pkg: EPUBPackage) {
-        let options = ChapterTransformOptions.current(from: SettingsManager.shared)
-        let cosmetics = ReaderCosmeticSettings.current(from: SettingsManager.shared, language: pkg.language)
-        let hideImages = SettingsManager.shared.hideImages
-        lastBuiltCosmetics = cosmetics
-        renderGeneration += 1
-        let generation = renderGeneration
-        let buildStart = CFAbsoluteTimeGetCurrent()
-        showLoading(true)
-
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            do {
-                let html = try FlowDocumentBuilder.buildDocument(
-                    package: pkg,
-                    options: options,
-                    cosmetics: cosmetics,
-                    hideImages: hideImages
-                )
-                let buildMs = Int((CFAbsoluteTimeGetCurrent() - buildStart) * 1000)
-                let htmlBytes = html.utf8.count
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.renderGeneration == generation else { return }
-                    Self.log.info(
-                        "renderFlowContent built: spines=\(pkg.spineURLs.count) htmlBytes=\(htmlBytes) buildMs=\(buildMs)"
-                    )
-                    flow.attach(package: pkg, html: html)
-                    flow.installScripts(mode: .scroll, into: self.webView.configuration.userContentController)
-                    if let flowURL = flow.documentURL {
-                        self.webLoadStartedAt = CFAbsoluteTimeGetCurrent()
-                        self.webView.load(URLRequest(url: flowURL))
-                    } else {
-                        self.showLoading(false)
-                    }
-                }
-            } catch {
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.renderGeneration == generation else { return }
-                    Self.log.error("renderFlowContent failed: \(error.localizedDescription, privacy: .public)")
-                    self.showLoading(false)
-                    self.showError(error)
-                }
-            }
-        }
-    }
-
-    private func renderScrollContent(pkg: EPUBPackage) {
-        if surface.managesScrollWindow, let host = surface as? HostedFlowSurface {
-            renderHostedChapter(host, pkg: pkg)
-            return
-        }
-        if let flow = surface as? FlowSurface {
-            renderFlowContent(flow, pkg: pkg)
-        }
-    }
-
-    /// JS that seeks scroll mode to wherever it should land, run inline (see
-    /// buildScrollHTML) instead of via a post-load evaluateJavaScript call —
-    /// that's what avoids painting the top of chapter 1 first and then jumping,
-    /// the scroll-mode equivalent of RestorePosition.bootstrapJS in paginated
-    /// mode. `pendingScrollRestore` (set just before a paginated -> scroll mode
-    /// switch) takes priority over the persisted HistoryEntry offset, since it
-    /// carries the live in-session position and the persisted value can be
-    /// stale if the debounced position save hasn't flushed yet. Consumed and
-    /// cleared on use. Returns "" (a harmless empty inline script) when there's
-    /// nothing to restore — first-ever open of a book, which is correctly left
-    /// at the top.
-    private func scrollRestoreBootstrapJS() -> String {
-        if let restore = pendingScrollRestore {
-            pendingScrollRestore = nil
-            return "window.honeycrispNavigateToChapterFraction(\(restore.spineIndex), \(restore.fraction));"
-        }
-        if let url = currentEPUBURL,
-            let target = HistoryManager.shared.savedLocator(for: url)?.flowRestoreTarget
-        {
-            switch target {
-            case .offset(let resource, let offset) where offset > 0:
-                if surface is FlowSurface {
-                    return "window.honeycrispNavigateToSectionOffset(\(resource), \(offset));"
-                }
-                return "window.honeycrispNavigateToOffset(\(offset));"
-            case .fraction(let resource, let fraction) where fraction > 0:
-                return "window.honeycrispNavigateToChapterFraction(\(resource), \(fraction));"
-            case .offset(let resource, _) where resource > 0:
-                return "window.navigateToChapter(\(resource));"
-            default:
-                break
-            }
-        }
-        if let initialSpineIndex = pendingInitialScrollSpineIndex {
-            pendingInitialScrollSpineIndex = nil
-            return "window.navigateToChapter(\(initialSpineIndex));"
-        }
-        return ""
     }
 
     /// Loads a single spine item in paginated mode, with column layout CSS
@@ -842,97 +704,9 @@ final class ReaderViewController: NSViewController {
         currentSpineIndex = index
         pendingPaginatedRestorePosition = restorePosition
         updateCurrentChapter(spineIndex: index)
-        if let flow = surface as? FlowSurface {
-            loadFlowPagedChapter(flow, index: index, restorePosition: restorePosition, pkg: pkg)
-            return
-        }
-        if surface.managesPagedChapter, let host = surface as? HostedFlowSurface {
-            loadHostedPagedChapter(host, index: index, restorePosition: restorePosition, pkg: pkg)
-            return
-        }
-    }
-
-    /// Flow surface, paged mode: single chapter rendered via FlowDocumentBuilder and served from __app/paged.html.
-    private func loadFlowPagedChapter(
-        _ flow: FlowSurface, index: Int, restorePosition: RestorePosition, pkg: EPUBPackage
-    ) {
-        let cosmetics = ReaderCosmeticSettings.current(from: SettingsManager.shared, language: pkg.language)
-        let options = ChapterTransformOptions.current(from: SettingsManager.shared)
-        let hideImages = SettingsManager.shared.hideImages
-        lastBuiltCosmetics = cosmetics
-        let bounds = webView.bounds.isEmpty ? NSRect(x: 0, y: 0, width: 780, height: 920) : webView.bounds
-        let cols = SettingsManager.shared.colsPerScreen
-        let columnCSS = ReaderStyles.paginatedColumnCSS(
-            viewportWidth: bounds.width,
-            viewportHeight: bounds.height,
-            colsPerScreen: cols,
-            marginH: CGFloat(SettingsManager.shared.paddingH),
-            marginV: CGFloat(SettingsManager.shared.paddingV),
-            maxWidth: CGFloat(SettingsManager.shared.maxWidth)
-        )
-        renderGeneration += 1
-        let generation = renderGeneration
-        paginationEngine?.invalidate()
-        let buildStart = CFAbsoluteTimeGetCurrent()
-
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            do {
-                let html = try FlowDocumentBuilder.buildPagedDocument(
-                    resource: index,
-                    package: pkg,
-                    columnCSS: columnCSS,
-                    options: options,
-                    cosmetics: cosmetics,
-                    hideImages: hideImages
-                )
-                let buildMs = Int((CFAbsoluteTimeGetCurrent() - buildStart) * 1000)
-                let htmlBytes = html.utf8.count
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.renderGeneration == generation else { return }
-                    Self.log.info(
-                        "loadFlowPagedChapter: spine=\(index)/\(pkg.spineURLs.count) htmlBytes=\(htmlBytes) buildMs=\(buildMs)"
-                    )
-                    self.applyBuiltPagedDocument(html, flow: flow, cols: cols, restorePosition: restorePosition)
-                }
-            } catch {
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.renderGeneration == generation else { return }
-                    Self.log.error("loadFlowPagedChapter failed: \(error.localizedDescription, privacy: .public)")
-                    self.showLoading(false)
-                    self.showError(error)
-                }
-            }
-        }
-    }
-
-    private func applyBuiltPagedDocument(
-        _ html: String, flow: FlowSurface, cols: ColsPerScreen, restorePosition: RestorePosition
-    ) {
-        guard let pkg = currentPackage else { return }
-        flow.attachPaged(package: pkg, html: html)
-        flow.installScripts(
-            mode: .paginated,
-            cols: cols,
-            restore: restorePosition,
-            into: webView.configuration.userContentController
-        )
-        guard let url = flow.pagedDocumentURL else {
-            showLoading(false)
-            return
-        }
-        webLoadStartedAt = CFAbsoluteTimeGetCurrent()
-        webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15))
-    }
-
-    /// Flag mode (M4 pass 7): one chapter as the top-level document, laid out in columns by the shared pager.
-    /// The engine is not ready until `didFinish` has read the layout back, so a key press or a second edge
-    /// request during the load is ignored (`navigateSpine`). Nothing is read from or written to history.
-    private func loadHostedPagedChapter(
-        _ host: HostedFlowSurface, index: Int, restorePosition: RestorePosition, pkg: EPUBPackage
-    ) {
         let cosmetics = ReaderCosmeticSettings.current(from: SettingsManager.shared, language: pkg.language)
         lastBuiltCosmetics = cosmetics
-        host.attach(
+        surface.attach(
             package: pkg,
             cosmetics: cosmetics,
             options: ChapterTransformOptions.current(from: SettingsManager.shared),
@@ -942,15 +716,16 @@ final class ReaderViewController: NSViewController {
         lastHostedPagedGeometry = geometry
         paginationEngine?.invalidate()
         do {
-            try host.loadPaged(
+            webLoadStartedAt = CFAbsoluteTimeGetCurrent()
+            try surface.loadPaged(
                 resource: index, in: pkg, into: webView, geometry: geometry, restore: restorePosition)
         } catch {
             showError(error)
         }
     }
 
-    private func hostedPagedGeometry() -> ChapterHostPagedGeometry {
-        ChapterHostPaging.geometry(
+    private func hostedPagedGeometry() -> FlowPagedGeometry {
+        ReaderPaging.geometry(
             viewport: webView.bounds.size, cols: SettingsManager.shared.colsPerScreen,
             paddingH: SettingsManager.shared.paddingH, paddingV: SettingsManager.shared.paddingV,
             maxWidth: SettingsManager.shared.maxWidth)
@@ -959,24 +734,17 @@ final class ReaderViewController: NSViewController {
     /// Paged mode: reopen the current chapter at the offset of the first text on the page, so a resize or
     /// a structural setting change keeps the text being read on screen (roadmap M4 decision).
     private func reloadPagedAtCurrentOffset() {
-        guard let engine = paginationEngine, engine.isReady, let pkg = currentPackage else {
+        guard let engine = paginationEngine, engine.isReady, currentPackage != nil else {
             renderCurrentContent()
             return
         }
         engine.currentOffset { [weak self] offset in
             guard let self else { return }
-            if let host = self.surface as? HostedFlowSurface {
-                if let offset {
-                    host.pendingRestore = .position(
-                        ChapterHostSurface.Position(resource: self.currentSpineIndex, offset: offset))
-                }
-                self.renderCurrentContent()
-            } else if let flow = self.surface as? FlowSurface {
-                let restore: RestorePosition = offset != nil ? .characterOffset(offset!) : .start
-                self.loadFlowPagedChapter(flow, index: self.currentSpineIndex, restorePosition: restore, pkg: pkg)
-            } else {
-                self.renderCurrentContent()
+            if let offset {
+                self.surface.pendingRestore = .position(
+                    FlowPosition(resource: self.currentSpineIndex, offset: offset))
             }
+            self.renderCurrentContent()
         }
     }
 
@@ -1000,19 +768,12 @@ final class ReaderViewController: NSViewController {
         updateCurrentChapter(spineIndex: spineIndex)
         if currentMode == .paginated {
             loadSpineItem(index: spineIndex, restorePosition: offset > 0 ? .characterOffset(offset) : .start, pkg: pkg)
-        } else if let host = surface as? HostedFlowSurface {
+        } else {
             let targetOffset = offset > 0 ? offset : nil
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                _ = try? await host.navigateTo(resource: spineIndex, offset: targetOffset, in: self.webView)
+                _ = try? await self.surface.navigateTo(resource: spineIndex, offset: targetOffset, in: self.webView)
             }
-        } else if offset > 0 && chapterLocalOffset {
-            evaluateInSurfaceWorld(
-                "window.honeycrispNavigateToChapterOffset(\(spineIndex), \(offset));")
-        } else if offset > 0 {
-            evaluateInSurfaceWorld("window.honeycrispNavigateToOffset(\(offset));")
-        } else {
-            evaluateInSurfaceWorld("window.navigateToChapter(\(spineIndex));")
         }
     }
 
@@ -1055,15 +816,11 @@ final class ReaderViewController: NSViewController {
     }
 
     private func evaluateInSurfaceWorld(_ script: String, completion: ((Any?, (any Error)?) -> Void)? = nil) {
-        if let world = surface.pagerContentWorld {
-            webView.evaluateJavaScript(script, in: nil, in: world) { result in
-                switch result {
-                case .success(let value): completion?(value, nil)
-                case .failure(let error): completion?(nil, error)
-                }
+        webView.evaluateJavaScript(script, in: nil, in: .defaultClient) { result in
+            switch result {
+            case .success(let value): completion?(value, nil)
+            case .failure(let error): completion?(nil, error)
             }
-        } else {
-            webView.evaluateJavaScript(script, completionHandler: completion)
         }
     }
 
@@ -1087,46 +844,11 @@ final class ReaderViewController: NSViewController {
     /// screen point rarely equals the offset saved earlier, so equality (or a small
     /// tolerance) cannot recognise a bookmark after navigating back to its page.
     private func readPageLocation(spineIndex: Int, completion: @escaping (PageLocation) -> Void) {
-        if let host = surface as? HostedFlowSurface {
-            let isPaged = currentMode == .paginated
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                let result = await host.readPageLocation(resource: spineIndex, isPaged: isPaged, in: self.webView)
-                completion(PageLocation(offset: result.offset, visibleRange: result.visibleRange, snippet: result.snippet))
-            }
-            return
-        }
-        let isScroll = currentMode == .scroll
-        let offsetFunction =
-            isScroll
-            ? "window.honeycrispCurrentChapterCharacterOffset"
-            : "window.honeycrispCurrentCharacterOffset"
-        let rangeFunction = "window.honeycrispVisibleCharacterRange"
-        let script =
-            "(function(){"
-            + "var o=\(offsetFunction)?\(offsetFunction)(\(spineIndex)):0;"
-            + "var r=\(rangeFunction)?\(rangeFunction)(\(isScroll),\(spineIndex)):null;"
-            + "var sn=window.honeycrispSnippetAtOffset?window.honeycrispSnippetAtOffset(\(spineIndex),o,120):'';"
-            + "return JSON.stringify({offset:o,range:r,snippet:sn});})()"
-        evaluateInSurfaceWorld(script) { result, _ in
-            var offset = 0
-            var visible: ClosedRange<Int>?
-            var snippet: String?
-            if let text = result as? String,
-                let data = text.data(using: .utf8),
-                let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-            {
-                offset = (dict["offset"] as? NSNumber)?.intValue ?? 0
-                if let bounds = dict["range"] as? [NSNumber], bounds.count == 2,
-                    bounds[0].intValue <= bounds[1].intValue
-                {
-                    visible = bounds[0].intValue...bounds[1].intValue
-                }
-                if let rawSnippet = dict["snippet"] as? String, !rawSnippet.isEmpty {
-                    snippet = rawSnippet
-                }
-            }
-            completion(PageLocation(offset: offset, visibleRange: visible, snippet: snippet))
+        let isPaged = currentMode == .paginated
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let result = await self.surface.readPageLocation(resource: spineIndex, isPaged: isPaged, in: self.webView)
+            completion(PageLocation(offset: result.offset, visibleRange: result.visibleRange, snippet: result.snippet))
         }
     }
 
@@ -1152,7 +874,7 @@ final class ReaderViewController: NSViewController {
     /// Adds a bookmark for the visible page, or removes the one that is already there.
     func toggleBookmarkAtCurrentPosition() {
         // Surfaces without page scripts (e.g. chapter host) cannot read location and would store offset 0.
-        guard surface.supportsBookmarks, let url = currentEPUBURL else { return }
+        guard let url = currentEPUBURL else { return }
         let spineIndex = currentBookmarkSpineIndex
         readPageLocation(spineIndex: spineIndex) { [weak self] location in
             guard let self else { return }
@@ -1239,18 +961,10 @@ final class ReaderViewController: NSViewController {
                     stopSpeech()
                     activeScrollSpineIndex = index
                     updateCurrentChapter(spineIndex: index, fragment: fragment)
-                    if let host = surface as? HostedFlowSurface {
-                        pendingFragment = nil
-                        Task { @MainActor [weak self] in
-                            guard let self else { return }
-                            _ = try? await host.scrollToFragment(resource: index, fragment: fragment, in: self.webView)
-                        }
-                    } else {
-                        let targetID = "hc-r\(index)-\(fragment)"
-                        if let encoded = EPUBParser.javaScriptStringLiteral(targetID) {
-                            evaluateInSurfaceWorld("window.navigateToFragment(\(encoded));")
-                            pendingFragment = nil
-                        }
+                    pendingFragment = nil
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        _ = try? await self.surface.scrollToFragment(resource: index, fragment: fragment, in: self.webView)
                     }
                 } else {
                     navigate(to: index)
@@ -1277,13 +991,9 @@ final class ReaderViewController: NSViewController {
             stopSpeech()
             activeScrollSpineIndex = lastIndex
             updateCurrentChapter(spineIndex: lastIndex)
-            if let host = surface as? HostedFlowSurface {
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    _ = try? await host.scrollToChapterEnd(resource: lastIndex, in: self.webView)
-                }
-            } else {
-                evaluateInSurfaceWorld("window.navigateToChapterEnd(\(lastIndex));")
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                _ = try? await self.surface.scrollToChapterEnd(resource: lastIndex, in: self.webView)
             }
         }
     }
@@ -1301,13 +1011,11 @@ final class ReaderViewController: NSViewController {
         let index = currentMode == .scroll ? activeScrollSpineIndex : currentSpineIndex
         if currentMode == .paginated, let pkg = currentPackage {
             loadSpineItem(index: index, restorePosition: .start, pkg: pkg)
-        } else if let host = surface as? HostedFlowSurface {
+        } else {
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                _ = try? await host.navigateTo(resource: index, offset: nil, in: self.webView)
+                _ = try? await self.surface.navigateTo(resource: index, offset: nil, in: self.webView)
             }
-        } else {
-            evaluateInSurfaceWorld("window.navigateToChapter(\(index));")
         }
     }
 
@@ -1316,13 +1024,11 @@ final class ReaderViewController: NSViewController {
         let index = currentMode == .scroll ? activeScrollSpineIndex : currentSpineIndex
         if currentMode == .paginated, let pkg = currentPackage {
             loadSpineItem(index: index, restorePosition: .end, pkg: pkg)
-        } else if let host = surface as? HostedFlowSurface {
+        } else {
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                _ = try? await host.scrollToChapterEnd(resource: index, in: self.webView)
+                _ = try? await self.surface.scrollToChapterEnd(resource: index, in: self.webView)
             }
-        } else {
-            evaluateInSurfaceWorld("window.navigateToChapterEnd(\(index));")
         }
     }
 
@@ -1334,49 +1040,20 @@ final class ReaderViewController: NSViewController {
     func startAutoScroll() {
         guard currentMode == .scroll else { return }
         isAutoScrolling = true
-        if let host = surface as? HostedFlowSurface {
-            let speed = autoScrollSpeed
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                await host.startAutoScroll(speed: speed, in: self.webView)
-            }
-            return
+        let speed = autoScrollSpeed
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.surface.startAutoScroll(speed: speed, in: self.webView)
         }
-        evaluateInSurfaceWorld(
-            """
-            (function() {
-              if (window.honeycrispAutoScrollFrame) cancelAnimationFrame(window.honeycrispAutoScrollFrame);
-              var last = 0;
-              var speed = \(autoScrollSpeed);
-              function step(timestamp) {
-                if (!last) last = timestamp;
-                var elapsed = Math.min(50, timestamp - last);
-                last = timestamp;
-                window.scrollBy(0, speed * elapsed / 1000);
-                if (window.scrollY + window.innerHeight < document.documentElement.scrollHeight - 1) {
-                  window.honeycrispAutoScrollFrame = requestAnimationFrame(step);
-                } else {
-                  window.honeycrispAutoScrollFrame = null;
-                }
-              }
-              window.honeycrispAutoScrollFrame = requestAnimationFrame(step);
-            })();
-            """)
     }
 
     func stopAutoScroll() {
         isAutoScrolling = false
         isAdjustingAutoScrollSpeed = false
-        if let host = surface as? HostedFlowSurface {
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                await host.stopAutoScroll(in: self.webView)
-            }
-            return
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.surface.stopAutoScroll(in: self.webView)
         }
-        evaluateInSurfaceWorld(
-            "if (window.honeycrispAutoScrollFrame) cancelAnimationFrame(window.honeycrispAutoScrollFrame); "
-                + "window.honeycrispAutoScrollFrame = null;")
     }
 
     func speak(mode: String = "auto", point: NSPoint? = nil) {
@@ -1409,17 +1086,10 @@ final class ReaderViewController: NSViewController {
                 }
             }
         }
-        if let host = surface as? HostedFlowSurface {
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                let json = await host.speechStartOffset(resource: index, mode: mode, point: point, in: self.webView)
-                handleStart(json)
-            }
-            return
-        }
-        let pointArgs = point.map { "\($0.x), \($0.y)" } ?? "null, null"
-        evaluateInSurfaceWorld("window.honeycrispSpeechStartOffset(\(index), '\(mode)', \(pointArgs));") { result, _ in
-            handleStart(result as? String)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let json = await self.surface.speechStartOffset(resource: index, mode: mode, point: point, in: self.webView)
+            handleStart(json)
         }
     }
 
@@ -1469,22 +1139,10 @@ final class ReaderViewController: NSViewController {
         speechHighlightInFlight = true
         let includeWord = SettingsManager.shared.speechHighlightWord
         let follow = SettingsManager.shared.speechFollow
-        if let host = surface as? HostedFlowSurface {
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                await host.speechHighlight(
-                    progress: progress, includeWord: includeWord, follow: follow, in: self.webView)
-                self.speechHighlightInFlight = false
-                if self.pendingSpeechProgress != nil {
-                    self.pendingSpeechProgress = nil
-                    self.pushSpeechHighlight()
-                }
-            }
-            return
-        }
-        let js = progress.highlightJS(includeWord: includeWord, follow: follow)
-        evaluateInSurfaceWorld(js) { [weak self] _, _ in
+        Task { @MainActor [weak self] in
             guard let self else { return }
+            await self.surface.speechHighlight(
+                progress: progress, includeWord: includeWord, follow: follow, in: self.webView)
             self.speechHighlightInFlight = false
             if self.pendingSpeechProgress != nil {
                 self.pendingSpeechProgress = nil
@@ -1547,13 +1205,9 @@ final class ReaderViewController: NSViewController {
     }
 
     private func clearSpeechHighlight() {
-        if let host = surface as? HostedFlowSurface {
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                await host.speechClear(in: self.webView)
-            }
-        } else {
-            evaluateInSurfaceWorld("window.honeycrispSpeechClear();")
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.surface.speechClear(in: self.webView)
         }
     }
 
@@ -1570,23 +1224,22 @@ final class ReaderViewController: NSViewController {
     /// past the current spine item's last/first column.
     private func navigateSpine(forward: Bool) {
         guard let pkg = currentPackage else { return }
-        if currentMode == .scroll, let single = surface as? SingleChapterFlowSurface {
-            guard let target = ChapterHostPaging.handoff(
+        if currentMode == .scroll, surface.supportsOverscrollChapterHandoff {
+            guard let target = ReaderPaging.handoff(
                 from: activeScrollSpineIndex, forward: forward, count: pkg.spineURLs.count)
             else { return }
             activeScrollSpineIndex = target.index
             currentSpineIndex = target.index
             overscrollDetector.reset()
-            let restore: ChapterHostSurface.Restore = forward
+            let restore: FlowRestore = forward
                 ? .start : .fraction(resource: target.index, fraction: 1.0)
-            try? single.loadWindow(around: target.index, in: pkg, into: webView, restoring: restore)
+            try? surface.loadWindow(around: target.index, in: pkg, into: webView, restoring: restore)
             return
         }
-        guard let target = ChapterHostPaging.handoff(
+        guard let target = ReaderPaging.handoff(
             from: currentSpineIndex, forward: forward, count: pkg.spineURLs.count)
         else { return }
-        // Flag mode: the engine is not ready while a chapter loads, which drops a second request.
-        if surface.requiresEngineReadyForSpineNavigation, paginationEngine?.isReady != true { return }
+        if paginationEngine?.isReady != true { return }
         loadSpineItem(index: target.index, restorePosition: target.restore, pkg: pkg)
     }
 
@@ -1628,59 +1281,15 @@ final class ReaderViewController: NSViewController {
         let goingTo: ReadingMode = currentMode == .scroll ? .paginated : .scroll
         SettingsManager.shared.defaultReadingMode = goingTo
 
-        if surface.handlesReadingModeToggle, let host = surface as? HostedFlowSurface {
-            toggleHostedReadingMode(host, to: goingTo, pkg: pkg)
-            return
-        }
-        if goingTo == .paginated {
-            evaluateInSurfaceWorld("window.honeycrispCurrentPosition ? window.honeycrispCurrentPosition() : {resource: 0, offset: 0, fraction: 0}")
-            { [weak self] result, _ in
-                guard let self else { return }
-                self.currentMode = .paginated
-                self.applyScrollbarVisibility()
-                self.installScrollWheelMonitorIfNeeded()
-                self.installKeyDownMonitor()
-                let dict = result as? [String: Any]
-                let resource = (dict?["resource"] as? NSNumber)?.intValue ?? self.activeScrollSpineIndex
-                let offset = (dict?["offset"] as? NSNumber)?.intValue ?? 0
-                let fraction = (dict?["fraction"] as? NSNumber)?.doubleValue ?? 0
-                let spineIndex = min(max(0, resource), max(0, pkg.spineURLs.count - 1))
-                let restore: RestorePosition = offset > 0 ? .characterOffset(offset) : .fraction(fraction)
-                self.loadSpineItem(index: spineIndex, restorePosition: restore, pkg: pkg)
-            }
-        } else {
-            let spineIndex = currentSpineIndex
-            let finishSwitch: (Double) -> Void = { [weak self] fraction in
-                guard let self else { return }
-                self.currentMode = .scroll
-                self.applyScrollbarVisibility()
-                self.removeScrollWheelMonitor()
-                self.removeKeyDownMonitor()
-                self.pendingScrollRestore = (spineIndex: spineIndex, fraction: fraction)
-                self.renderScrollContent(pkg: pkg)
-            }
-            if paginationEngine?.isReady == true {
-                paginationEngine!.currentFraction(completion: finishSwitch)
-            } else {
-                finishSwitch(0)
-            }
-        }
-    }
-
-    /// Flag mode (M4 pass 7.5): switches between the scroll window and a paged chapter by exact text offset
-    /// (decision B2), in memory only; nothing is read from or written to history. Scroll to paged reads the text
-    /// on the reference line; paged to scroll reads the first text on the page. A toggle during a chapter load
-    /// (engine not ready) reopens that chapter at its start.
-    private func toggleHostedReadingMode(_ host: HostedFlowSurface, to goingTo: ReadingMode, pkg: EPUBPackage) {
         let count = pkg.spineURLs.count
         if goingTo == .paginated {
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                let position = try? await host.firstVisiblePosition(in: self.webView)
+                let position = try? await self.surface.firstVisiblePosition(in: self.webView)
                 guard self.currentMode == .scroll else { return }
-                let target = ChapterHostPaging.toPaged(from: position, activeIndex: self.activeScrollSpineIndex, count: count)
+                let target = ReaderPaging.toPaged(from: position, activeIndex: self.activeScrollSpineIndex, count: count)
                 self.currentSpineIndex = target.index
-                host.pendingRestore = target.restore
+                self.surface.pendingRestore = target.restore
                 self.currentMode = .paginated
                 self.applyScrollbarVisibility()
                 self.installScrollWheelMonitorIfNeeded()
@@ -1691,9 +1300,9 @@ final class ReaderViewController: NSViewController {
         }
         let finish: (Int?) -> Void = { [weak self] offset in
             guard let self, self.currentMode == .paginated else { return }
-            let target = ChapterHostPaging.toScroll(index: self.currentSpineIndex, offset: offset, count: count)
+            let target = ReaderPaging.toScroll(index: self.currentSpineIndex, offset: offset, count: count)
             self.activeScrollSpineIndex = target.index
-            host.pendingRestore = target.restore
+            self.surface.pendingRestore = target.restore
             self.currentMode = .scroll
             self.applyScrollbarVisibility()
             self.updateScrollWheelMonitor()
@@ -1829,19 +1438,10 @@ final class ReaderViewController: NSViewController {
     /// browser, not Safari specifically (which is what WKWebView's own built-in
     /// web-search menu action does internally).
     @objc func searchSelectionInBrowser() {
-        if let host = surface as? HostedFlowSurface {
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                let text = await host.selectedText(in: self.webView)
-                guard !text.isEmpty else { return }
-                var comps = URLComponents(string: "https://www.google.com/search")!
-                comps.queryItems = [URLQueryItem(name: "q", value: text)]
-                if let url = comps.url { NSWorkspace.shared.open(url) }
-            }
-            return
-        }
-        evaluateInSurfaceWorld("window.getSelection().toString()") { result, _ in
-            guard let text = result as? String, !text.isEmpty else { return }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let text = await self.surface.selectedText(in: self.webView)
+            guard !text.isEmpty else { return }
             var comps = URLComponents(string: "https://www.google.com/search")!
             comps.queryItems = [URLQueryItem(name: "q", value: text)]
             if let url = comps.url { NSWorkspace.shared.open(url) }
@@ -1849,17 +1449,10 @@ final class ReaderViewController: NSViewController {
     }
 
     @objc func searchSelectionInBook() {
-        if let host = surface as? HostedFlowSurface {
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                let text = await host.selectedText(in: self.webView)
-                self.toggleSearch(with: text.isEmpty ? nil : text)
-            }
-            return
-        }
-        evaluateInSurfaceWorld("window.getSelection().toString()") { [weak self] result, _ in
+        Task { @MainActor [weak self] in
             guard let self else { return }
-            self.toggleSearch(with: result as? String)
+            let text = await self.surface.selectedText(in: self.webView)
+            self.toggleSearch(with: text.isEmpty ? nil : text)
         }
     }
 
@@ -1932,51 +1525,14 @@ final class ReaderViewController: NSViewController {
         prefetchedSpeechMaps.removeAll()
         structuralSettingsDebounceTimer?.invalidate()
         structuralSettingsDebounceTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: false) { [weak self] _ in
-            // Flag mode: the position query below falls back to offset 0 and would overwrite the saved position.
-            if let self, self.surface.handlesStructuralReload, let host = self.surface as? HostedFlowSurface {
-                if case .paged = host.presentation {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if case .paged = self.surface.presentation {
                     self.reloadPagedAtCurrentOffset()
                     return
                 }
-                // Reopen where the reader is, in memory only: nothing is written to `HistoryManager`.
-                Task { @MainActor in
-                    if let position = try? await host.firstVisiblePosition(in: self.webView) {
-                        host.pendingRestore = .position(position)
-                    }
-                    self.renderCurrentContent()
-                }
-                return
-            }
-            guard let self else { return }
-            if self.currentMode == .paginated {
-                self.reloadPagedAtCurrentOffset()
-                return
-            }
-            guard let url = self.currentEPUBURL else { self.renderCurrentContent(); return }
-            // Capture current position first so the reload's baked-in restore
-            // (scrollRestoreBootstrapJS in scroll mode, pendingPaginatedRestorePosition
-            // in paginated mode -- both read from HistoryEntry) lands back where the
-            // reader actually was, not wherever they were the last time the book was opened.
-            let world = self.surface.pagerContentWorld ?? .page
-            self.webView.evaluateJavaScript(
-                "window.honeycrispCurrentPosition ? window.honeycrispCurrentPosition() : {resource: 0, offset: 0, fraction: 0}",
-                in: nil,
-                in: world
-            ) { [weak self] result in
-                guard let self else { return }
-                if case let .success(val) = result,
-                    let position = val as? [String: Any],
-                    let offset = (position["offset"] as? NSNumber)?.intValue ?? (position["offset"] as? Int),
-                    let fraction = (position["fraction"] as? NSNumber)?.doubleValue ?? (position["fraction"] as? Double)
-                {
-                    let resource = (position["resource"] as? NSNumber)?.intValue ?? (position["resource"] as? Int) ??
-                        (self.currentMode == .scroll ? 0 : self.currentSpineIndex)
-                    if self.surface is FlowSurface {
-                        self.activeScrollSpineIndex = resource
-                    }
-                    HistoryManager.shared.updatePosition(
-                        url: url, spineIndex: resource, characterOffset: offset, fraction: fraction
-                    )
+                if let position = try? await self.surface.firstVisiblePosition(in: self.webView) {
+                    self.surface.pendingRestore = .position(position)
                 }
                 self.renderCurrentContent()
             }
@@ -2000,28 +1556,11 @@ final class ReaderViewController: NSViewController {
     // MARK: - Progress reporting
 
     func didReceiveProgress(_ percent: Int) {
-        // Flag mode writes no progress (roadmap M4: position and progress persistence is M5).
-        guard surface.persistsProgress, let url = currentEPUBURL else { return }
+        guard let url = currentEPUBURL else { return }
         HistoryManager.shared.updateProgress(url: url, percent: percent)
     }
 
     // MARK: - Position save/restore
-
-    func didReceiveFlowPosition(resource: Int, offset: Int, fraction: Double) {
-        guard let url = currentEPUBURL else { return }
-        activeScrollSpineIndex = resource
-        currentFlowOffset = offset
-        lastKnownPosition = (resource, offset, fraction)
-        if let pkg = currentPackage, pkg.spineURLs.indices.contains(resource) {
-            updateCurrentChapter(spineIndex: resource)
-        }
-        HistoryManager.shared.updatePosition(
-            url: url,
-            spineIndex: resource,
-            characterOffset: offset,
-            fraction: fraction
-        )
-    }
 
     private func startPositionSaveTimer() {
         positionSaveTimer?.invalidate()
@@ -2038,36 +1577,12 @@ final class ReaderViewController: NSViewController {
     /// (via didReceivePositionUpdate), since PaginationJS's own scroll events don't
     /// drive readerJS's debounced-scroll save path the way scroll mode's do.
     func flushPositionSave() {
-        guard surface.persistsPosition, let url = currentEPUBURL else { return }
-        if surface is HostedFlowSurface, currentMode == .scroll {
+        guard let url = currentEPUBURL else { return }
+        if currentMode == .scroll {
             flushPositionSaveSync()
             return
         }
-        if currentMode == .paginated {
-            flushPaginatedPositionSave(url: url)
-            return
-        }
-        let js = "window.honeycrispCurrentPosition ? window.honeycrispCurrentPosition() : {resource: 0, offset: 0, fraction: 0}"
-        let world = surface.pagerContentWorld ?? .page
-        webView.evaluateJavaScript(js, in: nil, in: world) { [weak self] result in
-            guard let self, case let .success(val) = result,
-                let position = val as? [String: Any],
-                let offset = (position["offset"] as? NSNumber)?.intValue ?? (position["offset"] as? Int),
-                let fraction = (position["fraction"] as? NSNumber)?.doubleValue ?? (position["fraction"] as? Double)
-            else { return }
-            let resource = (position["resource"] as? NSNumber)?.intValue ?? (position["resource"] as? Int) ??
-                (self.currentMode == .scroll ? 0 : self.currentSpineIndex)
-            if self.surface is FlowSurface {
-                self.activeScrollSpineIndex = resource
-            }
-            self.lastKnownPosition = (resource, offset, fraction)
-            HistoryManager.shared.updatePosition(
-                url: url,
-                spineIndex: resource,
-                characterOffset: offset,
-                fraction: fraction
-            )
-        }
+        flushPaginatedPositionSave(url: url)
     }
 
     private func flushPaginatedPositionSave(url: URL) {
@@ -2079,8 +1594,7 @@ final class ReaderViewController: NSViewController {
               return { resource: \(spineIndex), offset: o, fraction: f };
             })()
             """
-        let world = surface.pagerContentWorld ?? .page
-        webView.evaluateJavaScript(js, in: nil, in: world) { [weak self] result in
+        webView.evaluateJavaScript(js, in: nil, in: .defaultClient) { [weak self] result in
             guard let self, case let .success(val) = result,
                 let pos = val as? [String: Any],
                 let offset = (pos["offset"] as? NSNumber)?.intValue,
@@ -2089,7 +1603,7 @@ final class ReaderViewController: NSViewController {
             self.lastKnownPosition = (spineIndex, offset, fraction)
             HistoryManager.shared.updatePosition(
                 url: url, spineIndex: spineIndex, characterOffset: offset, fraction: fraction)
-            if self.surface is HostedFlowSurface, let pkg = self.currentPackage {
+            if let pkg = self.currentPackage {
                 self.didReceiveProgress(pkg.progressPercent(resource: spineIndex, chapterFraction: fraction))
             }
         }
@@ -2098,7 +1612,7 @@ final class ReaderViewController: NSViewController {
     /// Synchronously persists the last known reading position without waiting on async WebKit JS evaluation.
     /// Call before `teardownWebView()` during window close so closing a window never races position persistence.
     func flushPositionSaveSync() {
-        guard surface.persistsPosition, let url = currentEPUBURL, let pos = lastKnownPosition else { return }
+        guard let url = currentEPUBURL, let pos = lastKnownPosition else { return }
         HistoryManager.shared.updatePosition(
             url: url,
             spineIndex: pos.resource,
@@ -2218,17 +1732,17 @@ final class ReaderViewController: NSViewController {
         refreshBookmarkButton()
     }
 
-    /// ChapterHostSurface scroll position report: updates chapter label, persists position and progress.
-    func didReceiveHostPosition(_ position: ChapterHostSurface.Position, chapterPage: Int, chapterPages: Int) {
+    /// Scroll position report from `FlowSurfaceController`: updates chapter label, persists position and progress.
+    func didReceiveHostPosition(_ position: FlowPosition, chapterPage: Int, chapterPages: Int) {
         guard currentMode == .scroll, let pkg = currentPackage, !pkg.spineURLs.isEmpty else { return }
         let resource = min(max(0, position.resource), pkg.spineURLs.count - 1)
         activeScrollSpineIndex = resource
         currentFlowOffset = position.offset
-        let fraction = (surface as? HostedFlowSurface)?.lastReportedFraction ?? 0
+        let fraction = surface.lastReportedFraction
         lastKnownPosition = (resource, position.offset, fraction)
         updateCurrentChapter(spineIndex: resource)
         setPageCountText("\(chapterPage)/\(chapterPages) \(resource + 1)/\(pkg.spineURLs.count)")
-        if surface.persistsPosition, let url = currentEPUBURL {
+        if let url = currentEPUBURL {
             HistoryManager.shared.updatePosition(
                 url: url, spineIndex: resource, characterOffset: position.offset, fraction: fraction)
         }
@@ -2299,6 +1813,17 @@ final class ReaderViewController: NSViewController {
 
     private func scrollByPages(_ pages: Int) {
         stopAutoScroll()
+        if currentMode == .scroll, surface.supportsOverscrollChapterHandoff {
+            let edges = surface.scrollEdgeState
+            if pages > 0 && edges.atBottom {
+                navigateSpine(forward: true)
+                return
+            }
+            if pages < 0 && edges.atTop {
+                navigateSpine(forward: false)
+                return
+            }
+        }
         let js = "window.scrollBy({ top: \(pages) * window.innerHeight, behavior: 'smooth' });"
         evaluateInSurfaceWorld(js)
     }
@@ -2334,7 +1859,7 @@ final class ReaderViewController: NSViewController {
     }
 
     private func handleScrollModeOverscroll(_ event: NSEvent) {
-        guard let single = surface as? SingleChapterFlowSurface else { return }
+        guard surface.supportsOverscrollChapterHandoff else { return }
         let phase: FlowOverscrollDetector.GesturePhase
         switch event.phase {
         case .began: phase = .began
@@ -2343,14 +1868,42 @@ final class ReaderViewController: NSViewController {
         case .cancelled: phase = .cancelled
         default: phase = .none
         }
+        let edges = surface.scrollEdgeState
         if let direction = overscrollDetector.process(
             deltaY: event.scrollingDeltaY,
             phase: phase,
             isMomentum: !event.momentumPhase.isEmpty,
-            edges: single.edgeState,
+            edges: FlowOverscrollDetector.ScrollEdgeState(atTop: edges.atTop, atBottom: edges.atBottom),
             now: event.timestamp
         ) {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
             navigateSpine(forward: direction == .nextChapter)
+        }
+    }
+
+    private func handlePaginatedScrollWheel(_ event: NSEvent) -> NSEvent? {
+        switch event.phase {
+        case .began:
+            swipeAccumulatedDeltaX = 0
+            return nil
+        case .changed:
+            swipeAccumulatedDeltaX += event.scrollingDeltaX
+            return nil
+        case .ended:
+            let dx = swipeAccumulatedDeltaX
+            swipeAccumulatedDeltaX = 0
+            if abs(dx) > 30 {
+                paginationEngine?.handleKeyDown(dx > 0 ? .backward : .forward)
+            }
+            return nil
+        default:
+            guard event.momentumPhase.isEmpty else { return nil }
+            let delta =
+                abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
+                ? event.scrollingDeltaX : event.scrollingDeltaY
+            guard abs(delta) > 2 else { return nil }
+            paginationEngine?.handleKeyDown(delta > 0 ? .backward : .forward)
+            return nil
         }
     }
 
@@ -2368,30 +1921,7 @@ final class ReaderViewController: NSViewController {
                 return event
             }
             guard self.currentMode == .paginated else { return event }
-
-            switch event.phase {
-            case .began:
-                self.swipeAccumulatedDeltaX = 0
-                return nil
-            case .changed:
-                self.swipeAccumulatedDeltaX += event.scrollingDeltaX
-                return nil
-            case .ended:
-                let dx = self.swipeAccumulatedDeltaX
-                self.swipeAccumulatedDeltaX = 0
-                if abs(dx) > 30 {
-                    self.paginationEngine?.handleKeyDown(dx > 0 ? .backward : .forward)
-                }
-                return nil
-            default:
-                guard event.momentumPhase.isEmpty else { return nil }
-                let delta =
-                    abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
-                    ? event.scrollingDeltaX : event.scrollingDeltaY
-                guard abs(delta) > 2 else { return nil }
-                self.paginationEngine?.handleKeyDown(delta > 0 ? .backward : .forward)
-                return nil
-            }
+            return self.handlePaginatedScrollWheel(event)
         }
     }
 
@@ -2478,16 +2008,8 @@ final class ReaderViewController: NSViewController {
             // layout pass fired before PaginationEngine.applyLayout finished its
             // own setup (isReady flips true only once that completes).
             guard self.paginationEngine?.isReady == true else { return }
-            if self.surface.handlesPaginatedResize {
-                if self.surface is HostedFlowSurface {
-                    if self.hostedPagedGeometry() != self.lastHostedPagedGeometry { self.reloadPagedAtCurrentOffset() }
-                } else {
-                    self.reloadPagedAtCurrentOffset()
-                }
-                return
-            }
-            self.paginationEngine?.currentFraction { fraction in
-                self.loadSpineItem(index: self.currentSpineIndex, restorePosition: .fraction(fraction), pkg: pkg)
+            if self.hostedPagedGeometry() != self.lastHostedPagedGeometry {
+                self.reloadPagedAtCurrentOffset()
             }
         }
     }
@@ -2622,16 +2144,9 @@ extension ReaderViewController {
                 stopAutoScroll()
                 stopSpeech()
                 activeScrollSpineIndex = idx
-                if let host = surface as? HostedFlowSurface {
-                    Task { @MainActor [weak self] in
-                        guard let self else { return }
-                        _ = try? await host.scrollToFragment(resource: idx, fragment: fragment, in: self.webView)
-                    }
-                } else {
-                    let namespacedTarget = "hc-r\(idx)-\(fragment)"
-                    if let encoded = EPUBParser.javaScriptStringLiteral(namespacedTarget) {
-                        evaluateInSurfaceWorld("window.navigateToFragment(\(encoded));")
-                    }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    _ = try? await self.surface.scrollToFragment(resource: idx, fragment: fragment, in: self.webView)
                 }
             } else {
                 navigate(to: idx)
@@ -2651,13 +2166,9 @@ extension ReaderViewController: SearchBarDelegate {
         activeSearchCancelFlag = nil
         pendingSearchTerm = term
         guard !term.isEmpty else {
-            if let host = surface as? HostedFlowSurface {
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    await host.setSearchTerm("", in: self.webView)
-                }
-            } else {
-                evaluateInSurfaceWorld("window.searchText('');")
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.surface.setSearchTerm("", in: self.webView)
             }
             bar.showResults([], chapterTitles: [:])
             return
@@ -2708,18 +2219,14 @@ extension ReaderViewController: SearchBarDelegate {
     ) {
         bar.showResults(results, chapterTitles: titleMap)
         if !results.isEmpty { bar.selectResult(at: 0) }
-        if let host = surface as? HostedFlowSurface {
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                await host.setSearchTerm(term, in: self.webView)
-                if let first = results.first {
-                    await host.activateSearchHit(
-                        resource: first.spineIndex, offset: first.characterOffset,
-                        isPaged: self.currentMode == .paginated, in: self.webView)
-                }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.surface.setSearchTerm(term, in: self.webView)
+            if let first = results.first {
+                await self.surface.activateSearchHit(
+                    resource: first.spineIndex, offset: first.characterOffset,
+                    isPaged: self.currentMode == .paginated, in: self.webView)
             }
-        } else if let encoded = EPUBParser.javaScriptStringLiteral(term) {
-            evaluateInSurfaceWorld("window.searchText(\(encoded));")
         }
     }
 
@@ -2731,16 +2238,14 @@ extension ReaderViewController: SearchBarDelegate {
         pushCurrentNavigationLocation()
         navigate(to: result.spineIndex, offset: result.characterOffset, chapterLocalOffset: currentMode == .scroll)
         if currentMode == .paginated { pendingSearchTerm = searchBarVC.searchFieldValue }
-        if let host = surface as? HostedFlowSurface {
-            let term = searchBarVC.searchFieldValue
-            let isPaged = currentMode == .paginated
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                await host.setSearchTerm(term, in: self.webView)
-                await host.activateSearchHit(
-                    resource: result.spineIndex, offset: result.characterOffset,
-                    isPaged: isPaged, in: self.webView)
-            }
+        let term = searchBarVC.searchFieldValue
+        let isPaged = currentMode == .paginated
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.surface.setSearchTerm(term, in: self.webView)
+            await self.surface.activateSearchHit(
+                resource: result.spineIndex, offset: result.characterOffset,
+                isPaged: isPaged, in: self.webView)
         }
     }
 
@@ -2759,13 +2264,9 @@ extension ReaderViewController: SearchBarDelegate {
         searchDebounceTimer?.invalidate()
         activeSearchCancelFlag?.cancel()
         activeSearchCancelFlag = nil
-        if let host = surface as? HostedFlowSurface {
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                await host.setSearchTerm("", in: self.webView)
-            }
-        } else {
-            evaluateInSurfaceWorld("window.searchText('')")
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.surface.setSearchTerm("", in: self.webView)
         }
         pendingSearchTerm = nil
         bar.clear()
@@ -2868,9 +2369,7 @@ extension ReaderViewController: WKNavigationDelegate {
         }
         if action.navigationType == .linkActivated {
             pushCurrentNavigationLocation()
-            if let url = action.request.url,
-                handleHostedChapterLink(url) || handleFlowPagedChapterLink(url)
-            {
+            if let url = action.request.url, handleHostedChapterLink(url) {
                 decisionHandler(.cancel)
                 return
             }
@@ -2910,30 +2409,7 @@ extension ReaderViewController: WKNavigationDelegate {
         if lastBuiltCosmetics != currentCosmetics {
             applyCosmeticCSSUpdate()
         }
-        if surface.didFinishNavigation(
-            in: webView, paginationEngine: paginationEngine, colsPerScreen: SettingsManager.shared.colsPerScreen
-        ) {
-            applyPendingPostLoadState()
-            refreshBookmarkButton()
-            return
-        }
-        // The initial HTML already bakes real settings in via ReaderCosmeticSettings.
-        // Re-applying unconditionally here was itself a source of a visible flash on
-        // every load -- even when values match, rewriting #honeycrisp-vars forces a
-        // second style recalc right after first paint, and when a setting genuinely
-        // changed in the (synchronous build, async load) window it produced a color
-        // flip after the correct colors had already painted. Only re-sync if
-        // lastBuiltCosmetics actually disagrees with the current settings snapshot.
-        switch currentMode {
-        case .scroll:
-            if let flow = surface as? FlowSurface {
-                flow.schemeHandler.appResources.removeValue(forKey: FlowSurface.flowResourcePath)
-                let restoreJS = scrollRestoreBootstrapJS()
-                if !restoreJS.isEmpty {
-                    evaluateInSurfaceWorld(restoreJS)
-                }
-            }
-        case .paginated:
+        if currentMode == .paginated {
             paginationEngine?.setColsPerScreen(SettingsManager.shared.colsPerScreen)
             paginationEngine?.applyLayout(restorePosition: pendingPaginatedRestorePosition)
         }
@@ -2990,9 +2466,8 @@ extension ReaderViewController: WKNavigationDelegate {
     }
 
     private func handleHostedChapterLink(_ url: URL) -> Bool {
-        guard let host = surface as? HostedFlowSurface,
-            let pkg = currentPackage,
-            let link = ChapterHostSurface.resolveChapterLink(url, in: pkg)
+        guard let pkg = currentPackage,
+            let link = FlowUtilities.resolveChapterLink(url, in: pkg)
         else { return false }
         if currentMode == .paginated {
             navigatePagedChapterLink(resource: link.resource, fragment: link.fragment, pkg: pkg)
@@ -3002,29 +2477,12 @@ extension ReaderViewController: WKNavigationDelegate {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 if let frag = link.fragment {
-                    _ = try? await host.scrollToFragment(resource: link.resource, fragment: frag, in: self.webView)
+                    _ = try? await self.surface.scrollToFragment(resource: link.resource, fragment: frag, in: self.webView)
                 } else {
-                    _ = try? await host.navigateTo(resource: link.resource, offset: nil, in: self.webView)
+                    _ = try? await self.surface.navigateTo(resource: link.resource, offset: nil, in: self.webView)
                 }
             }
         }
-        return true
-    }
-
-    private func handleFlowPagedChapterLink(_ url: URL) -> Bool {
-        guard surface is FlowSurface,
-            currentMode == .paginated,
-            let pkg = currentPackage,
-            let fragment = url.fragment,
-            fragment.hasPrefix("hc-r")
-        else { return false }
-        let suffix = String(fragment.dropFirst("hc-r".count))
-        let parts = suffix.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
-        guard let resource = Int(parts[0]), pkg.spineURLs.indices.contains(resource) else { return false }
-        let targetFragment = parts.count > 1 && !parts[1].isEmpty ? String(parts[1]) : nil
-        guard resource != currentSpineIndex || targetFragment != nil else { return false }
-        updateCurrentChapter(spineIndex: resource, fragment: targetFragment)
-        navigatePagedChapterLink(resource: resource, fragment: targetFragment, pkg: pkg)
         return true
     }
 
@@ -3044,21 +2502,15 @@ extension ReaderViewController: WKNavigationDelegate {
 
     private func applyPendingPostLoadState() {
         if let term = pendingSearchTerm, !term.isEmpty {
-            if let host = surface as? HostedFlowSurface {
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    await host.setSearchTerm(term, in: self.webView)
-                }
-            } else if let encoded = EPUBParser.javaScriptStringLiteral(term) {
-                evaluateInSurfaceWorld("window.searchText(\(encoded));")
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.surface.setSearchTerm(term, in: self.webView)
             }
         }
         guard let fragment = pendingFragment else { return }
         pendingFragment = nil
         if currentMode == .paginated {
             paginationEngine?.navigateToFragment(fragment)
-        } else if surface is FlowSurface, let encoded = EPUBParser.javaScriptStringLiteral(fragment) {
-            evaluateInSurfaceWorld("window.navigateToFragment(\(encoded));")
         }
     }
 }

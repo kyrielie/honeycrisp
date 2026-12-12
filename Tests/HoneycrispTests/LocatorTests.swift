@@ -8,12 +8,15 @@ final class LocatorTests: XCTestCase {
         XCTAssertEqual(locator.flowRestoreTarget, .offset(resource: 2, offset: 412))
     }
 
-    func testSavedLayoutOneRestoresByFractionAndLayoutTwoByOffset() {
+    func testSavedOlderLayoutsRestoreByFractionAndCurrentLayoutByOffset() {
         let layout1 = Locator.flow(resource: 2, offset: 412, layout: 1, fraction: 0.8)
         XCTAssertEqual(layout1.flowRestoreTarget, .fraction(resource: 2, fraction: 0.8))
 
         let layout2 = Locator.flow(resource: 2, offset: 412, layout: 2, fraction: 0.8)
-        XCTAssertEqual(layout2.flowRestoreTarget, .offset(resource: 2, offset: 412))
+        XCTAssertEqual(layout2.flowRestoreTarget, .fraction(resource: 2, fraction: 0.8))
+
+        let current = Locator.flow(resource: 2, offset: 412, layout: EPUBAnchor.currentLayout, fraction: 0.8)
+        XCTAssertEqual(current.flowRestoreTarget, .offset(resource: 2, offset: 412))
     }
 
     func testMismatchedLayoutRestoresByClampedFraction() {

@@ -221,11 +221,7 @@ enum FlowDocumentBuilder {
         if fragment.innerHTML.isEmpty {
             return "<section class=\"hc-chapter\" id=\"hc-r\(context.resource)\" data-resource=\"\(context.resource)\"\(dirAttr)></section>"
         }
-        return """
-        <section class=\"hc-chapter\" id=\"hc-r\(context.resource)\" data-resource=\"\(context.resource)\"\(dirAttr)>
-        \(fragment.innerHTML)
-        </section>
-        """
+        return "<section class=\"hc-chapter\" id=\"hc-r\(context.resource)\" data-resource=\"\(context.resource)\"\(dirAttr)>\(fragment.innerHTML)</section>"
     }
 
     /// Renders a single spine item from the package.
@@ -266,10 +262,13 @@ enum FlowDocumentBuilder {
         sections: [String],
         language: String?,
         cosmetics: ReaderCosmeticSettings = .default,
-        hideImages: Bool = false
+        hideImages: Bool = false,
+        removeParagraphIndents: Bool = false
     ) -> String {
         let languageAttribute = language.map { " lang=\"\($0)\"" } ?? ""
         let content = sections.joined(separator: "\n")
+        let noIndentCSS = (removeParagraphIndents && cosmetics.paragraphIndent == nil)
+            ? "\n            <style>p, div, blockquote, li { text-indent: 0 !important; }</style>" : ""
 
         return """
         <!doctype html>
@@ -279,7 +278,7 @@ enum FlowDocumentBuilder {
             <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
             <style id=\"honeycrisp-vars\">\(ReaderStyles.readerVarsCSS(cosmetics))</style>
             <style>\(ReaderStyles.readerCSS)</style>
-            <style>\(ReaderStyles.imageVisibilityCSS(hideImages: hideImages))</style>
+            <style>\(ReaderStyles.imageVisibilityCSS(hideImages: hideImages))</style>\(noIndentCSS)
         </head>
         <body>
         <div id=\"content\">
@@ -312,51 +311,9 @@ enum FlowDocumentBuilder {
             sections: sections,
             language: package.language,
             cosmetics: cosmetics,
-            hideImages: hideImages
+            hideImages: hideImages,
+            removeParagraphIndents: options.removeParagraphIndents
         )
     }
 
-    /// Builds a single-chapter paged document for horizontal CSS multi-column pagination.
-    static func buildPagedDocument(
-        resource: Int,
-        package: EPUBPackage,
-        columnCSS: String,
-        options: ChapterTransformOptions = .init(),
-        cosmetics: ReaderCosmeticSettings = .default,
-        hideImages: Bool = false,
-        urlScheme: String? = defaultScheme
-    ) throws -> String {
-        let spineLookup = buildSpineLookup(spineURLs: package.spineURLs)
-        let section = try renderSection(
-            resource: resource,
-            package: package,
-            spineLookup: spineLookup,
-            options: options,
-            urlScheme: urlScheme
-        )
-        let languageAttribute = package.language.map { " lang=\"\($0)\"" } ?? ""
-        return """
-        <!doctype html>
-        <html\(languageAttribute)>
-        <head>
-            <meta charset=\"utf-8\">
-            <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
-            <style id=\"honeycrisp-vars\">\(ReaderStyles.readerVarsCSS(cosmetics))</style>
-            <style>\(ReaderStyles.readerCSS)</style>
-            <style>\(columnCSS)</style>
-            <style>\(ReaderStyles.imageVisibilityCSS(hideImages: hideImages))</style>
-            <style>
-            #content { max-width: none !important; margin: 0 !important; padding: 0 !important; }
-            .hc-chapter { margin: 0 !important; padding-top: 0 !important; border-top: none !important; }
-            html { visibility: hidden; }
-            </style>
-        </head>
-        <body>
-        <div id=\"content\">
-        \(section)
-        </div>
-        </body>
-        </html>
-        """
-    }
 }

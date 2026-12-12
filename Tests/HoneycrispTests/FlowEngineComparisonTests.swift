@@ -5,14 +5,15 @@ import XCTest
 
 @testable import Honeycrisp
 
-/// Automated side-by-side benchmark and invariant suite across all 4 `FlowEngineKind` modes:
-/// `chapterHost`, `flowSurface`, `windowedDOM` (Option C), and `singleChapter` (Option A).
+/// Automated side-by-side benchmark and invariant suite across all 3 `FlowEngineKind` modes:
+/// `windowedDOM` (Dynamic), `flowSurface` (Full Book), and `singleChapter` (One Chapter at a Time).
 /// Writes a Markdown comparison table to `build/diagnostics/flow-engine-comparison.md`.
 @MainActor
 final class FlowEngineComparisonTests: XCTestCase {
     private struct EngineMetrics {
         let kind: FlowEngineKind
         let openMs: Double
+        let renderAllMs: Double?
         let jumpMs: Double
         let cosmeticMs: Double
         let offsetDrift: Int
@@ -22,16 +23,22 @@ final class FlowEngineComparisonTests: XCTestCase {
         let indentPx: String
     }
 
-    func testCompareAllFourFlowEnginesAndWriteDiagnostics() async throws {
+    private struct BenchTarget {
+        let webView: WKWebView
+        let surface: FlowSurfaceController
+        let nav: BenchNavDelegate
+    }
+
+    func testCompareAllThreeFlowEnginesAndWriteDiagnostics() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("FlowEngineBench-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
 
         let largeBookRoot = root.appendingPathComponent("large300", isDirectory: true)
-        let largePackage = try ChapterHostWindowHarness.writeBook(chapters: 300, to: largeBookRoot)
+        let largePackage = try FlowSurfaceTestHarness.writeBook(chapters: 300, to: largeBookRoot)
 
         let rtlRoot = root.appendingPathComponent("rtl", isDirectory: true)
-        let rtlPackage = try ChapterHostWindowHarness.writeBook(chapters: 3, to: rtlRoot) { idx in
+        let rtlPackage = try FlowSurfaceTestHarness.writeBook(chapters: 3, to: rtlRoot) { idx in
             """
             <?xml version="1.0" encoding="utf-8"?>
             <html xmlns="http://www.w3.org/1999/xhtml" dir="rtl" lang="ar">
@@ -49,9 +56,7 @@ final class FlowEngineComparisonTests: XCTestCase {
             results.append(metrics)
             XCTAssertEqual(metrics.rtlComputed, "rtl", "RTL computed direction failed for \(kind.rawValue)")
             XCTAssertEqual(metrics.indentPx, "0px", "removeParagraphIndents failed for \(kind.rawValue)")
-            if kind == .windowedDOM || kind == .singleChapter {
-                XCTAssertEqual(metrics.iframeCount, 0, "\(kind.rawValue) must not create iframes")
-            }
+            XCTAssertEqual(metrics.iframeCount, 0, "\(kind.rawValue) must not create iframes")
         }
 
         let lines = Self.formatReport(results)
@@ -64,53 +69,52 @@ final class FlowEngineComparisonTests: XCTestCase {
         largePackage: EPUBPackage,
         rtlPackage: EPUBPackage
     ) async throws -> EngineMetrics {
-        let (largeWebView, largeSurface, largeNav) = makeWebView(for: kind)
+        let largeTarget = makeTarget(for: kind)
         defer {
-            largeWebView.navigationDelegate = nil
-            largeWebView.stopLoading()
+            largeTarget.webView.navigationDelegate = nil
+            largeTarget.webView.stopLoading()
         }
 
         let baseCosmetics = ReaderCosmeticSettings.chapterHostFixture
         let options = ChapterTransformOptions(harvestStyles: true, removeParagraphIndents: true)
 
+        let renderAllMs: Double? = (kind == .flowSurface) ? measureRenderAllMs(package: largePackage, options: options) : nil
+
         let openStart = CFAbsoluteTimeGetCurrent()
-        try await loadInitial(
-            surface: largeSurface, package: largePackage, cosmetics: baseCosmetics,
-            options: options, into: largeWebView, nav: largeNav)
+        try await loadInitial(target: largeTarget, package: largePackage, cosmetics: baseCosmetics, options: options)
         let openMs = (CFAbsoluteTimeGetCurrent() - openStart) * 1000.0
 
         let jumpStart = CFAbsoluteTimeGetCurrent()
-        try await jumpToChapter150(surface: largeSurface, package: largePackage, into: largeWebView, nav: largeNav)
+        try await jumpToChapter150(target: largeTarget)
         let jumpMs = (CFAbsoluteTimeGetCurrent() - jumpStart) * 1000.0
 
-        let beforePos = await readOffset(surface: largeSurface, in: largeWebView)
+        let beforePos = (try? await largeTarget.surface.firstVisiblePosition(in: largeTarget.webView))?.offset ?? 0
         var largerCosmetics = baseCosmetics
-        largerCosmetics.fontSize = 24
+        largerCosmetics.fontSizePercent = 140
 
         let cosmeticStart = CFAbsoluteTimeGetCurrent()
-        try await largeSurface.applyCosmetics(largerCosmetics, to: largeWebView, mode: .scroll)
+        try await largeTarget.surface.applyCosmetics(largerCosmetics, to: largeTarget.webView, mode: .scroll)
         try? await Task.sleep(nanoseconds: 80_000_000)
         let cosmeticMs = (CFAbsoluteTimeGetCurrent() - cosmeticStart) * 1000.0
 
-        let afterPos = await readOffset(surface: largeSurface, in: largeWebView)
+        let afterPos = (try? await largeTarget.surface.firstVisiblePosition(in: largeTarget.webView))?.offset ?? 0
         let drift = abs(afterPos - beforePos)
 
-        let domNodes = (try? await largeWebView.evaluateJavaScript("document.getElementsByTagName('*').length") as? Int) ?? 0
-        let iframeCount = (try? await largeWebView.evaluateJavaScript("document.querySelectorAll('iframe').length") as? Int) ?? 0
+        let domNodes = (try? await largeTarget.webView.evaluateJavaScript("document.getElementsByTagName('*').length") as? Int) ?? 0
+        let iframeCount = (try? await largeTarget.webView.evaluateJavaScript("document.querySelectorAll('iframe').length") as? Int) ?? 0
 
-        let (rtlWebView, rtlSurface, rtlNav) = makeWebView(for: kind)
+        let rtlTarget = makeTarget(for: kind)
         defer {
-            rtlWebView.navigationDelegate = nil
-            rtlWebView.stopLoading()
+            rtlTarget.webView.navigationDelegate = nil
+            rtlTarget.webView.stopLoading()
         }
-        try await loadInitial(
-            surface: rtlSurface, package: rtlPackage, cosmetics: baseCosmetics,
-            options: options, into: rtlWebView, nav: rtlNav)
-        let (rtlDir, indentPx) = await probeStyleInvariants(kind: kind, in: rtlWebView)
+        try await loadInitial(target: rtlTarget, package: rtlPackage, cosmetics: baseCosmetics, options: options)
+        let (rtlDir, indentPx) = await probeStyleInvariants(in: rtlTarget.webView)
 
         return EngineMetrics(
             kind: kind,
             openMs: openMs,
+            renderAllMs: renderAllMs,
             jumpMs: jumpMs,
             cosmeticMs: cosmeticMs,
             offsetDrift: drift,
@@ -121,97 +125,64 @@ final class FlowEngineComparisonTests: XCTestCase {
         )
     }
 
-    private func makeWebView(for kind: FlowEngineKind) -> (WKWebView, FlowingSurface, BenchNavDelegate) {
+    private func measureRenderAllMs(package: EPUBPackage, options: ChapterTransformOptions) -> Double {
+        let start = CFAbsoluteTimeGetCurrent()
+        let lookup = Dictionary(
+            uniqueKeysWithValues: package.spineURLs.enumerated().map {
+                ($0.element.resolvingSymlinksInPath().standardizedFileURL, $0.offset)
+            }
+        )
+        let ctx = MergedDocumentStrategy.SlotBuildContext(
+            package: package, spineLookup: lookup, options: options, viewportHeight: 600)
+        _ = MergedDocumentStrategy.buildSlots(mode: .all, around: 0, context: ctx)
+        return (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+    }
+
+    private func makeTarget(for kind: FlowEngineKind) -> BenchTarget {
         let cfg = WKWebViewConfiguration()
         cfg.userContentController = WKUserContentController()
-        let surface: FlowingSurface
-        switch kind {
-        case .chapterHost: surface = ChapterHostSurface()
-        case .flowSurface: surface = FlowSurface()
-        case .windowedDOM: surface = WindowedFlowSurface()
-        case .singleChapter: surface = SingleChapterFlowSurface()
-        }
+        let surface = FlowSurfaceController(engineKind: kind)
         surface.install(into: cfg)
         let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: cfg)
         let nav = BenchNavDelegate()
         webView.navigationDelegate = nav
-        return (webView, surface, nav)
+        return BenchTarget(webView: webView, surface: surface, nav: nav)
     }
 
     private func loadInitial(
-        surface: FlowingSurface,
+        target: BenchTarget,
         package: EPUBPackage,
         cosmetics: ReaderCosmeticSettings,
-        options: ChapterTransformOptions,
-        into webView: WKWebView,
-        nav: BenchNavDelegate
+        options: ChapterTransformOptions
     ) async throws {
-        let exp = expectation(description: "load \(surface.engineKind.rawValue)")
-        nav.onFinish = { exp.fulfill() }
-        if let host = surface as? HostedFlowSurface {
-            host.attach(package: package, cosmetics: cosmetics, options: options, hideImages: false)
-            try host.loadWindow(around: 0, in: package, into: webView, restoring: .start)
-        } else if let flow = surface as? FlowSurface {
-            flow.attach(package: package)
-            let html = try FlowDocumentBuilder.buildFlowDocument(
-                package: package, cosmetics: cosmetics, options: options, hideImages: false)
-            flow.loadFlow(html: html, into: webView)
-        }
+        let exp = expectation(description: "load \(target.surface.engineKind.rawValue)")
+        target.nav.onFinish = { exp.fulfill() }
+        target.surface.attach(package: package, cosmetics: cosmetics, options: options, hideImages: false)
+        try target.surface.loadWindow(around: 0, in: package, into: target.webView, restoring: .start)
         await fulfillment(of: [exp], timeout: 30)
         try? await Task.sleep(nanoseconds: 120_000_000)
     }
 
-    private func jumpToChapter150(
-        surface: FlowingSurface,
-        package: EPUBPackage,
-        into webView: WKWebView,
-        nav: BenchNavDelegate
-    ) async throws {
-        if let single = surface as? SingleChapterFlowSurface {
+    private func jumpToChapter150(target: BenchTarget) async throws {
+        if target.surface.engineKind == .singleChapter {
             let exp = expectation(description: "singleChapter jump 150")
-            nav.onFinish = { exp.fulfill() }
-            _ = try await single.navigateTo(resource: 150, offset: 120, in: webView)
+            target.nav.onFinish = { exp.fulfill() }
+            _ = try await target.surface.navigateTo(resource: 150, offset: 120, in: target.webView)
             await fulfillment(of: [exp], timeout: 15)
-        } else if let host = surface as? HostedFlowSurface {
-            _ = try await host.navigateTo(resource: 150, offset: 120, in: webView)
         } else {
-            _ = try? await webView.evaluateJavaScript(
-                "var s = document.getElementById('hc-r150'); if (s) { window.scrollTo(0, s.offsetTop); }")
+            _ = try await target.surface.navigateTo(resource: 150, offset: 120, in: target.webView)
         }
         try? await Task.sleep(nanoseconds: 120_000_000)
     }
 
-    private func readOffset(surface: FlowingSurface, in webView: WKWebView) async -> Int {
-        if let host = surface as? HostedFlowSurface,
-            let pos = try? await host.firstVisiblePosition(in: webView)
-        {
-            return pos.offset
-        }
-        let val = try? await webView.evaluateJavaScript("Math.round(window.scrollY)") as? Int
-        return val ?? 0
-    }
-
-    private func probeStyleInvariants(kind: FlowEngineKind, in webView: WKWebView) async -> (String, String) {
-        let js: String
-        if kind == .chapterHost {
-            js = """
-            (function () {
-              var f = document.querySelector('iframe');
-              var doc = f && f.contentDocument ? f.contentDocument : document;
-              var p = doc.querySelector('p');
-              var cs = p ? doc.defaultView.getComputedStyle(p) : null;
-              return JSON.stringify({ dir: cs ? cs.direction : '', indent: cs ? cs.textIndent : '' });
-            })();
-            """
-        } else {
-            js = """
-            (function () {
-              var p = document.querySelector('p');
-              var cs = p ? getComputedStyle(p) : null;
-              return JSON.stringify({ dir: cs ? cs.direction : '', indent: cs ? cs.textIndent : '' });
-            })();
-            """
-        }
+    private func probeStyleInvariants(in webView: WKWebView) async -> (String, String) {
+        let js = """
+        (function () {
+          var p = document.querySelector('p');
+          var cs = p ? getComputedStyle(p) : null;
+          return JSON.stringify({ dir: cs ? cs.direction : '', indent: cs ? cs.textIndent : '' });
+        })();
+        """
         guard let json = try? await webView.evaluateJavaScript(js) as? String,
             let obj = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: String]
         else { return ("", "") }
@@ -224,14 +195,16 @@ final class FlowEngineComparisonTests: XCTestCase {
             "",
             "Synthetic 300-chapter EPUB open/jump/cosmetic benchmark + RTL and paragraph-indent invariant check.",
             "",
-            "| Engine | Open 300ch (ms) | Jump ch150 (ms) | Cosmetic (ms) | Drift (chars) | DOM Nodes | Iframes | RTL | No-Indent |",
-            "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :---: | :---: |",
+            "| Engine | Open 300ch (ms) | RenderAll (ms) | Jump ch150 (ms) | Cosmetic (ms) | Drift (chars) | DOM Nodes | Iframes | RTL | No-Indent |",
+            "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: | :---: |",
         ]
         for row in rows {
+            let renderCol = row.renderAllMs.map { String(format: "%.1f", $0) } ?? "-"
             let line = String(
-                format: "| `%@` | %.1f | %.1f | %.1f | %d | %d | %d | %@ | %@ |",
+                format: "| `%@` | %.1f | %@ | %.1f | %.1f | %d | %d | %d | %@ | %@ |",
                 row.kind.rawValue,
                 row.openMs,
+                renderCol,
                 row.jumpMs,
                 row.cosmeticMs,
                 row.offsetDrift,

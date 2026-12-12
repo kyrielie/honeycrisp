@@ -63,14 +63,28 @@ while [[ $# -gt 0 ]]; do
 done
 
 status=0
+results_file="$repo_root/testresults.txt"
+{
+  echo "Honeycrisp test run: $(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+  echo "Command: $0 $*"
+  echo ""
+} > "$results_file"
 
 if [[ "$RUN_LINT" -eq 1 ]]; then
   if command -v swiftlint >/dev/null 2>&1; then
     echo "==> Running SwiftLint"
-    if ! swiftlint lint; then
+    echo "=== SwiftLint ===" >> "$results_file"
+    set +e
+    swiftlint lint >> "$results_file"
+    lint_status=$?
+    set -e
+    if [[ "$lint_status" -ne 0 ]]; then
       echo "==> SwiftLint failed" >&2
       status=1
+    else
+      echo "SwiftLint passed" >> "$results_file"
     fi
+    echo "" >> "$results_file"
   else
     echo "==> SwiftLint not installed, skipping (install with: brew install swiftlint)" >&2
     echo "    or re-run with --no-lint to silence this notice." >&2
@@ -151,15 +165,27 @@ if [[ "$RUN_TESTS" -eq 1 ]]; then
       echo "    Full output:   $log_file" >&2
     fi
     echo "    Result bundle: $result_bundle" >&2
-    echo "    Summary tool:  ./results.sh \"$result_bundle\"" >&2
   else
     echo "==> Honeycrisp tests passed"
     echo "    Result bundle: $result_bundle"
   fi
 
+  {
+    echo "=== Xcode Tests (Honeycrisp) ==="
+    if [[ "$test_status" -ne 0 ]]; then
+      grep -E "error:|Test Case .* failed" "$log_file" | head -n 80 || true
+    fi
+    if [[ -d "$result_bundle" ]]; then
+      xcrun xcresulttool get test-results summary --path "$result_bundle" 2>&1 || true
+    fi
+    echo ""
+  } >> "$results_file"
+
   echo "Diagnostics written to $diagnostics_dir:"
   ls -1 "$diagnostics_dir"
 fi
+
+echo "==> Results written to $results_file"
 
 if [[ "$status" -eq 0 ]]; then
   echo "==> All checks passed"

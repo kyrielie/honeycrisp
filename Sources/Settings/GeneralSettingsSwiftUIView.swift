@@ -62,12 +62,12 @@ struct GeneralSettingsSwiftUIView: View {
             }
 
             VStack(alignment: .leading, spacing: 4) {
-                Picker("Flow engine", selection: $model.flowEngine) {
+                Picker("Scroll Loading", selection: $model.flowEngine) {
                     ForEach(FlowEngineKind.allCases, id: \.self) { kind in
                         Text(kind.label).tag(kind)
                     }
                 }
-                Text(model.flowEngine.subtitle)
+                Text("\(model.flowEngine.subtitle) Applies to Scroll mode only; Paginated mode always loads one chapter at a time.")
                     .font(.caption)
                     .foregroundColor(.secondary)
                 if let envKind = FlowEngineKind.environmentOverride() {

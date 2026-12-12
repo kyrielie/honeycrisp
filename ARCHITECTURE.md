@@ -35,8 +35,9 @@ AppDelegate (AppKit @main)               , app lifecycle, NSMenu, file-open rout
             ├── DocumentImporter           , EPUB, plain text, HTML, Markdown into an EPUBPackage
             │   └── EPUBParser, TOCParser  , unzip, OPF/spine, TOC
             ├── FlowDocumentBuilder        , ChapterPipeline output into one flow or paged document
-            ├── FlowSurface                , default surface: scheme handler, CSP, client-world scripts
-            │   (ChapterHostSurface       , flag mode only, frozen)
+            ├── FlowSurfaceController      , unified surface over MergedDocumentStrategy & ChapterDocumentStrategy
+            │   ├── HostCommands / HostEvents / FlowJS*  , single Swift<->JS contract (.defaultClient)
+            │   └── ReaderCSS / ReaderPaging / FootnoteResolver
             ├── PaginationEngine           , column-layout state machine (paginated mode)
             ├── SpeechCoordinator          , sentence queue, TTSEngine, highlight progress
             ├── TOCPopupViewController     , popup with type-to-filter
@@ -53,15 +54,16 @@ AppDelegate (AppKit @main)               , app lifecycle, NSMenu, file-open rout
 |---|---|
 | `App/AppDelegate.swift` | Pure AppKit `@main` entry point; app lifecycle, all `NSMenu` construction, Apple-Event file-open handling, per-window vs per-tab open routing, live keybinding sync (`syncMenuShortcuts`), menu validation. |
 | `Reader/ReaderWindowController.swift` | Per-window chrome: `NSWindow` creation, toolbar attach, float-on-top level/collectionBehavior, cascading placement, window-close → flush position save. |
-| `Reader/ReaderViewController.swift` | The core reading surface: `WKWebView` configuration and message handlers, surface selection (`FlowSurface`, or `ChapterHostSurface` behind the flag), toolbar (`NSToolbarDelegate`), keyboard/scroll-wheel monitors for paginated mode, TOC popup host, search overlay host, bookmark, navigation-history and speech glue, cosmetic-vs-structural settings application, position save/restore, title display. |
-| `Reader/FlowingSurface.swift` | L3 surface protocol (`FlowingSurface`, FRAMEWORK C5) isolating reading surfaces from shell logic; `ChapterHostSurface` and `FlowSurface` conformance. (Legacy merged document path deleted in M5). |
+| `Reader/ReaderViewController.swift` | The core reading surface: `WKWebView` configuration and `FlowSurfaceController` wiring, toolbar (`NSToolbarDelegate`), keyboard/scroll-wheel monitors for paginated mode and passive overscroll handoff, TOC popup host, search overlay host, bookmark, navigation-history and speech glue, cosmetic-vs-structural settings application, position save/restore, title display. |
+| `Reader/FlowingSurface.swift` | Unified L3 surface protocol (`FlowingSurface`, FRAMEWORK C5) isolating reading surfaces from shell logic; implemented by `FlowSurfaceController`. |
 | `Reader/FlowDocumentBuilder.swift` | Multi-chapter flow document builder; namespaces element IDs, rewrites in-book links, resolves app-scheme URLs. |
-| `Reader/FlowSurface.swift` | Flow surface implementation (default reading surface): renders continuous flow document under `honeycrisp-epub://`, disables author JS, isolates client-world scripts, section-rooted positions, and enforces CSP. |
-| `Reader/ChapterHost*.swift`, `Reader/ServedChapter.swift` | Chapter host (flag mode, section 4a): `ChapterHostSurface`, `ChapterHostShell`, `ChapterHostScript` and its tail, `ChapterHostCSS`, `ChapterHostPaging`, `ChapterHostHandlers`; `ServedChapter.prepare` adds the host stylesheet and `lang`. |
-| `Reader/EPUBResourceSchemeHandler.swift` | `honeycrisp-epub://book/...` scheme handler: path containment, MIME, optional response headers, `/__app/` app resources, markup transform hook. Serves `FlowSurface` and `ChapterHostSurface`. |
+| `Reader/FlowSurfaceController.swift`, `+Features.swift` | Single `FlowingSurface` implementation routing between `MergedDocumentStrategy` (Dynamic windowed / Full Book scroll) and `ChapterDocumentStrategy` (One Chapter at a Time scroll / Paged columns). |
+| `Reader/MergedDocumentStrategy.swift`, `Reader/ChapterDocumentStrategy.swift` | The two document strategies: harvested `<section>` DOM (`windowed` or `all` mounted) vs publisher-intact single-chapter `ServedChapter` (`scroll` or `columns` paged). |
+| `Reader/HostCommands.swift`, `Reader/HostEvents.swift`, `Reader/FlowJS*.swift` | Single Swift-to-JS command table, `{v: 1, type}` event envelope, and shared client-world `window.honeycrispHost` core (`FlowJSWalker`, `FlowJSSearch`, `FlowJSSpeech`, `FlowJSSettle`, `FlowJSCore`). |
+| `Reader/ReaderCSS.swift`, `Reader/ReaderPaging.swift`, `Reader/ServedChapter.swift`, `Reader/FootnoteResolver.swift` | Host stylesheet/user-block CSS (`ReaderCSS`), pure paged handoff/restore math (`ReaderPaging`), L2 chapter preparation (`ServedChapter`), and pure Swift footnote target resolution (`FootnoteResolver`). |
+| `Reader/EPUBResourceSchemeHandler.swift` | `honeycrisp-epub://book/...` scheme handler: path containment, MIME, optional response headers, `/__app/` app resources, markup transform hook. Serves `FlowSurfaceController`. |
 | `Reader/ReaderCosmeticSettings.swift` | Snapshot of reader cosmetics and hit color palette; pure Foundation and AppKit-free. |
 | `Reader/ReaderStyles.swift` | Stylesheets, CSS variables (`readerVarsCSS`), image visibility, and multi-column CSS (`paginatedColumnCSS`). |
-| `Reader/ReaderScripts.swift` | Injected client-world scripts (`readerJS`) for search, position, navigation, and speech. |
 | `Reader/SpeechCoordinator.swift` | Coordinates text-to-speech playback, sentence queueing, pluggable `TTSEngine`, and progress notifications. |
 | `Reader/SpeechProgress+JS.swift` | Generates client-world script calls for speech highlighting overlay updates. |
 | `Reader/SpeechStartResolver.swift` | Pure Swift resolver mapping selection or viewport caret offsets to exact starting sentences. |
@@ -120,41 +122,12 @@ AppDelegate (AppKit @main)               , app lifecycle, NSMenu, file-open rout
    `parsePackage` (container.xml, OPF, `EPUBPackage`); plain text, HTML and Markdown importers synthesize an `EPUBPackage` with an NCX TOC. Then `TOCParser.parseTOC`.
 3. Back on main, `finishLoading` publishes the package, works out where to open (saved `Locator` through `HistoryManager`, or past the cover), initializes the TOC model and reads
    the reading mode from `SettingsManager.shared.defaultReadingMode`.
-4. `FlowDocumentBuilder` renders chapters inside `<section class="hc-chapter" id="hc-r{N}">`, served over `honeycrisp-epub://book/...` by `FlowSurface` for both continuous flow reading
-   (`__app/flow.html`) and paginated mode (`__app/paged.html`).
-5. `readerJS` (injected by `FlowSurface` in `WKContentWorld.defaultClient`) reports scroll, position and page information back to Swift through `WKScriptMessageHandler` handlers. In
-   paginated mode, `PaginationJS` runs in `defaultClient` with a pager bootstrap that applies the column restore before revealing the page.
+4. `FlowSurfaceController` renders chapters under `honeycrisp-epub://book/...` via two document strategies:
+   - `MergedDocumentStrategy(mount: .windowed | .all)` for Dynamic (default) and Full Book continuous scroll (`WindowedFlowShell`, harvested `<section class="hc-chapter">` DOM, zero wrapper newlines for exact C2 parity).
+   - `ChapterDocumentStrategy(presentation: .scroll | .columns)` for One Chapter at a Time scroll and Paged mode (`ServedChapter.prepare` with publisher CSS intact; Paged mode unconditionally uses `.columns` regardless of `FlowEngineKind`).
+5. `FlowJSCore` (injected in `WKContentWorld.defaultClient` with author JS disabled) exposes a single `window.honeycrispHost` surface driven by `HostCommands` and reporting `{v: 1, type}` events through `HostEvents`. In paginated mode, `PaginationJS` runs in `.defaultClient` with `ReaderCSS.pagerBootstrap` restoring the target column before reveal.
 
-The reader is layered L1 to L3: `FlowDocumentBuilder` and `FlowSurface` render chapters with author JavaScript disabled, app scripts in the client world, and publisher styles
-harvested by `ChapterStyles` (Rule N3 and N6, Decision R21). Navigation history (R13), TOC fragment navigation, bookmarks, speech and cross-chapter anchor navigation operate on
-`FlowSurface`. The legacy merged-document path was removed in M5.
-
-### 4a. Flag mode: chapter host (roadmap M3 and M4; off by default; frozen)
-
-Status: frozen at roadmap M4 pass 7 (R20): bug fixes only; snapshot branch `chapter-engine` at 91c0dfd. It has no history, search, speech, bookmarks, TOC jumps or cross-chapter links, and it
-is a read-only viewer. With `HONEYCRISP_CHAPTER_HOST=1` (set in the Xcode scheme, never persisted), `ReaderViewController` builds its web view through `ChapterHostSurface`.
-
-- Structure: a script-free XHTML shell (`ChapterHostShell`, served as `__app/shell.html`) holds one `div.hc-slot` per spine item (height estimated from file size until measured).
-  Only slots near the viewport hold an iframe, each served by `EPUBResourceSchemeHandler`. Author JavaScript is off, the book's own stylesheets are kept, `ChapterHostCSS` is the user
-  layer, and navigation is restricted to the app scheme.
-- Client script (`ChapterHostScript`, `WKContentWorld.defaultClient`): sizes each iframe (on load, right after, and when the shell's own load finishes), mounts and evicts on scroll and
-  resize (mount margin 2 viewport heights, evict margin 4, at most 5 mounted, a slot on screen is never evicted, an evicted slot keeps its height), and replaces estimates with measured
-  heights, scrolling by the difference when the slot lies above the reading line (`overflow-anchor: none`). It relies on app scripts running with content JavaScript off and reading
-  same-scheme iframes (assumption A1, `ChapterHostShellTests`).
-- Position: the script posts `{resource, offset, chapterPage, chapterPages}` (throttled to one post per 100 ms) to the handler `hostPosition`; `ChapterHostSurface.onPositionChange` hands it to
-  `ReaderViewController.didReceiveHostPosition`, which updates the label (per chapter, R11). `honeycrispHost.offsetOfFirstVisibleText(x)` and `scrollTo(resource, offset)` (Swift:
-  `firstVisiblePosition`, `scroll(to:in:)`) count offsets per chapter with the same text-node walk as the page script (C2). `loadWindow(restoring:)` opens on a chapter start, a text offset
-  or a fraction; the shell stays hidden until the target frame is restored and re-fitted (a 2 s timer reveals it otherwise). A structural reload reopens at the current position in memory.
-- Cosmetics: `applyCosmeticCSSUpdate` has a flagged branch that calls `ChapterHostSurface.applyCosmetics`, which updates the CSS served to chapters mounted later and replaces the text of
-  `<style id="honeycrisp-user">` in every mounted chapter (`honeycrispHost.applyUserCSS`, the CSS passed as a `callAsyncJavaScript` argument and assigned as text), then re-fits the frames. No reload.
-- Paged mode: `ChapterHostSurface.loadPaged` serves one chapter as the top-level document with column CSS (`ReaderStyles.paginatedColumnCSS`, wrapped by `ChapterHostCSS.pagedBlock`) and the shared
-  `PaginationJS` as a client-world script (`pagerBootstrap` runs on the window `load` event so the column count is read from the settled layout). `PaginationEngine(webView:contentWorld:)` drives it;
-  `pageAction` and `positionUpdate` are registered in the client world. `PaginationJS.qlOffsetAtCurrentColumn` returns the offset of the first text on the current page, so a cosmetic patch, a
-  resize or a structural change reopens at the same text. `navigateSpine` hands off at chapter edges through `ChapterHostPaging.handoff` (next chapter at its first column, previous at its last;
-  ignored while a chapter loads). A link activation that would change the document is cancelled while paged (`ChapterHostPaging.changesDocument`).
-  `toggleReadingMode` has a flag branch (`toggleHostedReadingMode`) that converts exact offsets in both directions (`ChapterHostPaging.toPaged`, `toScroll`).
-- Persistence: flag mode never writes to `HistoryManager` or `BookmarkManager`. `flushPositionSave`, the position capture in `scheduleStructuralReload` and `toggleBookmarkAtCurrentPosition`
-  return early, because their JS queries fall back to offset 0 when the page script is absent. A paged open or hand-off restores from an in-memory `Restore` only.
+The reader is layered L1 to L3: `FlowSurfaceController` enforces author JS disabled, strict CSP, and exact 0-char C2 offset parity (`EPUBAnchor.currentLayout == 3`) across all 4 `(strategy, presentation)` cells. Navigation history, TOC fragment navigation, bookmarks, search, speech, auto-scroll, and cross-chapter links operate uniformly through `FlowSurfaceController`. Legacy `ChapterHostSurface` (multi-iframe) and `FlowSurface`/`ReaderScripts` were retired in the unified three-mode architecture.
 - Offsets in flag mode are over raw chapter bytes and equal pipeline text only for chapters without active content.
 
 ## 5. Settings persistence model

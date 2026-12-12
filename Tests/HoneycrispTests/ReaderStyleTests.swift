@@ -138,15 +138,15 @@ final class ReaderStyleTests: XCTestCase {
         XCTAssertTrue(css.contains("column-gap: 0px !important;"))
         XCTAssertTrue(css.contains("padding: 0 32px !important;"))
 
-        let pagedBlock = ChapterHostCSS.pagedBlock(columnCSS: css)
+        let pagedBlock = ReaderCSS.pagedBlock(columnCSS: css)
         XCTAssertFalse(pagedBlock.contains("body { padding: 0 !important; }"))
         XCTAssertTrue(pagedBlock.contains("body { padding-top: 0 !important; padding-bottom: 0 !important; }"))
     }
 
-    func testChapterHostUserBlockIncludesImageVisibilityCSSWhenHidden() {
+    func testReaderCSSUserBlockIncludesImageVisibilityCSSWhenHidden() {
         let cosmetics = makeCosmetics()
-        let shown = ChapterHostCSS.userBlock(cosmetics, hideImages: false)
-        let hidden = ChapterHostCSS.userBlock(cosmetics, hideImages: true)
+        let shown = ReaderCSS.userBlock(cosmetics, hideImages: false)
+        let hidden = ReaderCSS.userBlock(cosmetics, hideImages: true)
         XCTAssertFalse(shown.contains("display: none"))
         XCTAssertTrue(hidden.contains("display: none"))
     }

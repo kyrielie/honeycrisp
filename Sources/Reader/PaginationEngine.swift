@@ -75,7 +75,7 @@ enum RestorePosition: Equatable {
 
 enum EPUBAnchor {
     /// Layout of the text extraction in this build.
-    static let currentLayout = 2
+    static let currentLayout = 3
     /// Layout assumed for stored data that predates the `anchorLayout` field.
     static let legacyLayout = 1
 }

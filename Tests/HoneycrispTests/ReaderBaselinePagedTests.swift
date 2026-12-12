@@ -22,7 +22,7 @@ private final class PageActionCounter {
 extension ReaderBaselineTests {
     /// M4 pass 7.6: memory while paging through 20 consecutive chapters of the 2,000-page fixture, each reached
     /// through the real edge hand-off (`qlNextPage` at the last column posts `pageAction`,
-    /// `ChapterHostPaging.handoff` names the next chapter, `loadPaged` opens it at its start). Budget: WebContent
+    /// `ReaderPaging.handoff` names the next chapter, `loadPaged` opens it at its start). Budget: WebContent
     /// at most 30 MB (roadmap M3 budgets). Three runs, median of each run's maximum. Fails, rather than skips,
     /// when the private footprint key is unreadable (V9). Same generator, run count and footprint helper as the
     /// scroll measurement.
@@ -53,7 +53,7 @@ extension ReaderBaselineTests {
     }
 
     private func pagedRun(package: EPUBPackage, start: Int, boundaries: Int) async throws -> PagedRunResult {
-        let surface = ChapterHostSurface()
+        let surface = FlowSurfaceController(engineKind: .windowedDOM)
         let configuration = WKWebViewConfiguration()
         configuration.userContentController = WKUserContentController()
         surface.install(into: configuration)
@@ -62,7 +62,7 @@ extension ReaderBaselineTests {
         let counter = PageActionCounter()
         surface.onPageAction = { forward in if forward { counter.forward += 1 } }
         surface.attach(package: package, cosmetics: Self.cosmetics)
-        let geometry = ChapterHostPagedGeometry(
+        let geometry = FlowPagedGeometry(
             viewportWidth: 800, viewportHeight: 600, colsPerScreen: .one, paddingH: 24, paddingV: 24, maxWidth: 700)
         try surface.loadPaged(resource: start, in: package, into: webView, geometry: geometry, restore: .start)
         var ready = await waitForPagedReveal(webView)
@@ -75,7 +75,7 @@ extension ReaderBaselineTests {
                 arguments: [:], in: nil, contentWorld: .defaultClient)
             for _ in 0..<50 where counter.forward == before { try await Task.sleep(nanoseconds: 100_000_000) }
             guard counter.forward > before,
-                let target = ChapterHostPaging.handoff(from: current, forward: true, count: package.spineURLs.count)
+                let target = ReaderPaging.handoff(from: current, forward: true, count: package.spineURLs.count)
             else { XCTFail("no hand-off request at the last column of chapter \(current)"); break }
             current = target.index
             _ = try? await webView.callAsyncJavaScript(

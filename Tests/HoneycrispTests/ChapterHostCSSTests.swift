@@ -23,9 +23,9 @@ extension ReaderCosmeticSettings {
     }
 }
 
-final class ChapterHostCSSTests: XCTestCase {
+final class ReaderCSSTests: XCTestCase {
     func testUserBlockAlwaysCarriesTheVariables() {
-        let block = ChapterHostCSS.userBlock(.chapterHostFixture)
+        let block = ReaderCSS.userBlock(.chapterHostFixture)
         XCTAssertTrue(block.contains(":root {"))
         XCTAssertTrue(block.contains("--reader-font-family: Georgia, serif;"))
         XCTAssertTrue(block.contains("--reader-bg: #ffffff;"))
@@ -34,42 +34,42 @@ final class ChapterHostCSSTests: XCTestCase {
 
     func testAlignmentRuleExistsOnlyWhenNotBookDefault() {
         var cosmetics = ReaderCosmeticSettings.chapterHostFixture
-        XCTAssertFalse(ChapterHostCSS.userBlock(cosmetics).contains("p { text-align"))
+        XCTAssertFalse(ReaderCSS.userBlock(cosmetics).contains("p { text-align"))
         // The variable is defined (as `inherit`), but no rule may apply it: it would override the book's own `p`.
         cosmetics.textAlignment = .justify
-        XCTAssertTrue(ChapterHostCSS.userBlock(cosmetics).contains("p { text-align: var(--reader-text-align); }"))
+        XCTAssertTrue(ReaderCSS.userBlock(cosmetics).contains("p { text-align: var(--reader-text-align); }"))
     }
 
     func testHyphenationRuleExistsOnlyWhenEnabledWithAValidLanguage() {
         var cosmetics = ReaderCosmeticSettings.chapterHostFixture
         cosmetics.hyphenate = true
-        XCTAssertFalse(ChapterHostCSS.userBlock(cosmetics).contains("p { hyphens"), "no language, no hyphenation")
+        XCTAssertFalse(ReaderCSS.userBlock(cosmetics).contains("p { hyphens"), "no language, no hyphenation")
         cosmetics.language = "en"
-        XCTAssertTrue(ChapterHostCSS.userBlock(cosmetics).contains("p { hyphens: var(--reader-hyphens)"))
+        XCTAssertTrue(ReaderCSS.userBlock(cosmetics).contains("p { hyphens: var(--reader-hyphens)"))
         cosmetics.hyphenate = false
-        XCTAssertFalse(ChapterHostCSS.userBlock(cosmetics).contains("p { hyphens"))
+        XCTAssertFalse(ReaderCSS.userBlock(cosmetics).contains("p { hyphens"))
     }
 
     func testIndentRuleExistsOnlyWhenSet() {
         var cosmetics = ReaderCosmeticSettings.chapterHostFixture
-        XCTAssertFalse(ChapterHostCSS.userBlock(cosmetics).contains("p { text-indent"))
+        XCTAssertFalse(ReaderCSS.userBlock(cosmetics).contains("p { text-indent"))
         cosmetics.paragraphIndent = 1.5
         XCTAssertTrue(
-            ChapterHostCSS.userBlock(cosmetics).contains("p { text-indent: var(--reader-paragraph-indent) !important; }"))
+            ReaderCSS.userBlock(cosmetics).contains("p { text-indent: var(--reader-paragraph-indent) !important; }"))
     }
 
     func testRemoveParagraphIndentsZeroesIndentWhenBookDefault() {
         var cosmetics = ReaderCosmeticSettings.chapterHostFixture
-        let stripped = ChapterHostCSS.userBlock(cosmetics, removeParagraphIndents: true)
+        let stripped = ReaderCSS.userBlock(cosmetics, removeParagraphIndents: true)
         XCTAssertTrue(stripped.contains("p { text-indent: 0 !important; }"))
         cosmetics.paragraphIndent = 1.25
-        let explicit = ChapterHostCSS.userBlock(cosmetics, removeParagraphIndents: true)
+        let explicit = ReaderCSS.userBlock(cosmetics, removeParagraphIndents: true)
         XCTAssertTrue(explicit.contains("p { text-indent: var(--reader-paragraph-indent) !important; }"))
         XCTAssertFalse(explicit.contains("p { text-indent: 0 !important; }"))
     }
 
     func testStaticStylesheetNeverTouchesPropertiesTheBookOwns() {
-        let css = ChapterHostCSS.stylesheet
+        let css = ReaderCSS.stylesheet
         for property in [
             "text-align", "text-indent", "hyphens", "white-space", "display", "font-style", "font-variant",
             "text-decoration", "direction", "list-style",
@@ -79,7 +79,7 @@ final class ChapterHostCSSTests: XCTestCase {
     }
 
     func testOwnedPropertiesAreImportantAndOptionalOnesAreNot() {
-        let lines = ChapterHostCSS.stylesheet.components(separatedBy: "\n")
+        let lines = ReaderCSS.stylesheet.components(separatedBy: "\n")
         let owned = [
             "var(--reader-font-family)", "var(--reader-text)", "var(--reader-line-height)", "var(--reader-link)",
             "var(--reader-bg)",
@@ -97,7 +97,7 @@ final class ChapterHostCSSTests: XCTestCase {
     }
 
     func testResetRulesLiveInALowPriorityLayer() throws {
-        let css = ChapterHostCSS.stylesheet
+        let css = ReaderCSS.stylesheet
         XCTAssertTrue(css.hasPrefix("@layer app-reset {"))
         let layerEnd = try XCTUnwrap(css.range(of: "\n}\n"))
         XCTAssertFalse(css[layerEnd.upperBound...].contains("box-sizing"), "reset rules stay inside the layer")

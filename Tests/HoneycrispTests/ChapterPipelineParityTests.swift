@@ -214,8 +214,6 @@ final class ChapterPipelineParityTests: XCTestCase {
                     var text = "";
                     var node;
                     while ((node = walker.nextNode()) !== null) { text += node.data; }
-                    if (text.startsWith('\\n')) { text = text.substring(1); }
-                    if (text.endsWith('\\n')) { text = text.substring(0, text.length - 1); }
                     result.push(text);
                 }
                 return JSON.stringify(result);

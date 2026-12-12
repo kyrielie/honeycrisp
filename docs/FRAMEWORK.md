@@ -95,7 +95,7 @@ same served chapter. Enforced by a parity test that loads synthetic chapters in 
 and compares JS offsets with Swift offsets, including entities, supplementary Unicode, whitespace
 and self-closing tags. Any change to L2 output requires this test to pass.
 
-The walk counts every text node under its root, including text that CSS or the `hidden` attribute does not display. Hiding an element therefore never changes offsets; deleting text always does. The walk is rooted at one chapter, never at a whole multi-chapter document: in the flow surface at that chapter's `section[data-resource]`, in the chapter host at the chapter's body. Both report `(resource, offset)`.
+The walk counts every text node under its root, including text that CSS or the `hidden` attribute does not display. Hiding an element therefore never changes offsets; deleting text always does. The walk is rooted at one chapter, never at a whole multi-chapter document: in `MergedDocumentStrategy` at that chapter's `section[data-resource]` (with zero wrapper text nodes around the chapter markup), and in `ChapterDocumentStrategy` at `document.body`. All four strategy cells report identical 0-delta `(resource, offset)` matching `ChapterText` (`EPUBAnchor.currentLayout = 3`).
 
 ### C3. Publication and chapter shape
 
@@ -128,23 +128,26 @@ specific and wins, so centered verse and titles survive. Verify in a rendered fi
 relying on it. Owned properties that must win (font family, color) use `!important` and `revert`
 on descendants.
 
-In `ChapterHostSurface` (target sole flowing surface, amended R20), each chapter is its own document, so book stylesheets stay intact and class names cannot collide across chapters (see C5). While `FlowSurface` remains temporarily during the Pass 1 to 6a migration, L2 harvests a whitelist of simple rules into inline attributes (legacy R21, retired in Pass 6b) and namespaces ids as `hc-r{N}-{id}`. Geometry is never harvested.
+Two document models coexist under `FlowSurfaceController` (amended R20, R21): in `ChapterDocumentStrategy` (One Chapter at a Time scroll and Paged columns), each chapter is its own document served through `ServedChapter`, so book stylesheets stay intact (`harvestStyles = false`). In `MergedDocumentStrategy` (Dynamic and Full Book continuous scroll), chapters share one document as `<section class="hc-chapter hc-slot" data-resource="{N}">`, so L2 harvests a whitelist of simple rules (`harvestStyles = true`) and namespaces ids as `hc-r{N}-{id}`. Geometry is never harvested.
 
 ### C5. Flowing surface
 
-`FlowingSurface` is the L3 protocol that the shell, state and search code talk to. It has two implementations (roadmap R20). The contract below is what the rest of the code depends on, so a construction can change without touching callers.
+`FlowingSurface` is the single L3 protocol that `ReaderViewController`, state, search, and speech talk to, with zero runtime downcasts. It has one concrete implementation, `FlowSurfaceController`, which owns `WKWebView` configuration, `EPUBResourceSchemeHandler`, cosmetics, restore state, `HostCommands`, `HostEvents`, and the shared `honeycrispHost` JS core.
 
-Properties every implementation provides:
+Properties `FlowSurfaceController` provides across all strategies:
 
 - Isolation of the book from the app: author scripts do not run, resources load only through the app scheme, links and navigation follow one policy (C6).
-- Positions are `(resource, offset)` (C1, C2). Mounting or prepending content above the viewport does not move the visible text.
-- Relative resource URLs resolve to the app scheme: by the browser in the chapter host, by L2 per chapter in the flow surface. No regex rewriting.
+- Positions are `(resource, offset)` (C1, C2) with exact 0-delta parity. Mounting or prepending content above the viewport does not move the visible text (`LayoutSettleGuard`).
+- Relative resource URLs resolve to the app scheme: by the browser in `ChapterDocumentStrategy`, by L2 per section in `MergedDocumentStrategy`. No regex rewriting.
 - Cosmetic settings patch live without reload; structural settings re-render and restore the `Locator` (C8).
-- Bounded cost. The flow surface's cost grows with book size and is gated by roadmap M4a against the 2.2.1 figures and the owner's largest book. The chapter host's memory is bounded by its window (roadmap M3, M4).
+- One residency primitive (`ensureResident(resource) async`) guarantees target chapter availability before navigation, fragment jumps, search hits, speech highlights, or annotations.
 
-`ChapterHostSurface` (target sole flowing surface, amended R20): the current chapter plus neighbors as isolated documents, one iframe per chapter inside a shell document in scroll mode (and single-chapter document in paged mode), mounted near the viewport and evicted when far, sanitized through the full L2 pipeline in `ServedChapter` with publisher stylesheets intact and strict CSP. Receives full M5 feature parity across Passes 1 to 5, becomes default in Pass 6a, and replaces `FlowSurface` in Pass 6b.
+Two strategies sit underneath `FlowSurfaceController` (amended R20):
 
-`FlowSurface` (legacy default during Pass 1 to 6a migration, retired in Pass 6b): merged continuous flow (`__app/flow.html`) or single-chapter paginated documents (`__app/paged.html`) with `<section class="hc-chapter" data-resource="{N}">` and legacy R21 style harvesting.
+- `MergedDocumentStrategy(mount: .windowed | .all)`: single HTML5 document with `<section class="hc-chapter hc-slot">` slots, zero iframes, and `harvestStyles = true`. `.windowed` (Dynamic, default) mounts 3 to 5 sections near the viewport via `/__app/section/{N}.html` with bounded memory and dynamic `pxPerByte` height calibration. `.all` (Full Book) mounts all sections upfront off the main thread for a native scrollbar on small/medium books, with a non-blocking notice on large books (>100 chapters or >4 MB).
+- `ChapterDocumentStrategy(presentation: .scroll | .columns(geometry))`: one isolated chapter document at a time via `ServedChapter` with publisher stylesheets intact (`harvestStyles = false`). `.scroll` (One Chapter at a Time) provides seamless passive trackpad overscroll and keyboard chapter handoff with zero UI banners. `.columns(geometry)` serves Paged mode unconditionally, independent of the user's scroll-mode `FlowEngineKind` setting.
+
+Both the multi-iframe `ChapterHostSurface` and the legacy `FlowSurface`/`ReaderScripts` stack are retired.
 
 ### C6. Trust boundary
 

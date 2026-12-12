@@ -8,7 +8,7 @@ import XCTest
 /// replaced per load), V4 (pager in the client world), V5 (marker span has layout), V7 (column CSS wins).
 @MainActor
 final class ChapterHostPagedTests: XCTestCase {
-    private var harness: ChapterHostWindowHarness?
+    private var harness: FlowSurfaceTestHarness?
 
     override func tearDown() async throws {
         harness?.tearDown()
@@ -19,15 +19,15 @@ final class ChapterHostPagedTests: XCTestCase {
     private func mountPaged(
         restore: RestorePosition = .start, resource: Int = 2, cosmetics: ReaderCosmeticSettings = .chapterHostFixture,
         chapterXHTML: ((Int) -> String)? = nil
-    ) async throws -> ChapterHostWindowHarness {
-        let made = try await ChapterHostWindowHarness.makePaged(
+    ) async throws -> FlowSurfaceTestHarness {
+        let made = try await FlowSurfaceTestHarness.makePaged(
             in: self, resource: resource, restore: restore, cosmetics: cosmetics, chapterXHTML: chapterXHTML)
         harness = made
         try await waitUntilVisible(made)
         return made
     }
 
-    private func waitUntilVisible(_ harness: ChapterHostWindowHarness) async throws {
+    private func waitUntilVisible(_ harness: FlowSurfaceTestHarness) async throws {
         for _ in 0..<100 {
             let state = try? await harness.evaluate("getComputedStyle(document.documentElement).visibility")
             if state == "visible" { return }
@@ -36,11 +36,11 @@ final class ChapterHostPagedTests: XCTestCase {
         XCTFail("the paged chapter was never revealed")
     }
 
-    private func client(_ harness: ChapterHostWindowHarness, _ body: String) async throws -> Any? {
+    private func client(_ harness: FlowSurfaceTestHarness, _ body: String) async throws -> Any? {
         try await harness.webView.callAsyncJavaScript(body, arguments: [:], in: nil, contentWorld: .defaultClient)
     }
 
-    private func metrics(_ harness: ChapterHostWindowHarness) async throws -> (column: Int, columns: Int) {
+    private func metrics(_ harness: FlowSurfaceTestHarness) async throws -> (column: Int, columns: Int) {
         let json = try await client(harness, "return window.qlPaginationMetrics();") as? String
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(try XCTUnwrap(json).utf8)) as? [String: Any])
         return ((object["column"] as? NSNumber)?.intValue ?? -1, (object["columns"] as? NSNumber)?.intValue ?? -1)
@@ -49,17 +49,17 @@ final class ChapterHostPagedTests: XCTestCase {
     // MARK: Pure
 
     func testPagedBlockAndBootstrapCarryNumbersOnly() {
-        let block = ChapterHostCSS.pagedBlock(columnCSS: ChapterHostPagedGeometry.harnessFixture.columnCSS)
+        let block = ReaderCSS.pagedBlock(columnCSS: FlowPagedGeometry.harnessFixture.columnCSS)
         XCTAssertTrue(block.contains("column-width:"))
         XCTAssertTrue(block.contains("body { padding-top: 0 !important; padding-bottom: 0 !important; }"))
         XCTAssertTrue(block.contains("html { visibility: hidden; }"))
-        let script = ChapterHostCSS.pagerBootstrap(cols: .two, restore: .characterOffset(42))
+        let script = ReaderCSS.pagerBootstrap(cols: .two, restore: .characterOffset(42))
         XCTAssertTrue(script.contains("window.qlSetup(2);"))
         XCTAssertTrue(script.contains("window.qlNavigateToOffset(42);"))
         XCTAssertTrue(script.contains("document.documentElement.style.visibility = 'visible';"))
         XCTAssertTrue(script.contains("addEventListener('load', start"), "setup and restore wait for the stylesheets")
         XCTAssertTrue(script.hasSuffix("})();\n"))
-        XCTAssertTrue(ChapterHostCSS.pagerBootstrap(cols: .one, restore: .fraction(7)).contains("qlScrollToFraction(1.0)"))
+        XCTAssertTrue(ReaderCSS.pagerBootstrap(cols: .one, restore: .fraction(7)).contains("qlScrollToFraction(1.0)"))
     }
 
     func testDefaultPaginationEngineStillUsesThePageWorld() {
@@ -201,8 +201,7 @@ final class ChapterHostPagedTests: XCTestCase {
         let before = try await metrics(harness).columns
         var bigger = ReaderCosmeticSettings.chapterHostFixture
         bigger.fontSizePercent = 150
-        let patched = try await harness.surface.applyCosmetics(bigger, to: harness.webView)
-        XCTAssertEqual(patched, 1)
+        try await harness.surface.applyCosmetics(bigger, to: harness.webView, mode: .paginated)
         let after = try await metrics(harness).columns
         XCTAssertGreaterThan(after, before, "larger text needs more columns")
         let width = try await harness.evaluate("parseFloat(getComputedStyle(document.documentElement).columnWidth)")

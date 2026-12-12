@@ -4,7 +4,7 @@ set -euo pipefail
 # Side-by-side flow engine evaluation helper.
 # Usage:
 #   ./scripts/eval-flow-engines.sh --bench
-#   ./scripts/eval-flow-engines.sh /path/to/book.epub [chapterhost|flowsurface|windoweddom|singlechapter]
+#   ./scripts/eval-flow-engines.sh /path/to/book.epub [windoweddom|flowsurface|singlechapter]
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
@@ -32,7 +32,7 @@ ENGINE="${2:-}"
 if [[ -z "$BOOK_PATH" ]]; then
   echo "Usage:"
   echo "  $0 --bench"
-  echo "  $0 /path/to/book.epub [chapterhost|flowsurface|windoweddom|singlechapter]"
+  echo "  $0 /path/to/book.epub [windoweddom|flowsurface|singlechapter]"
   exit 1
 fi
 
@@ -49,7 +49,7 @@ if [[ -n "$ENGINE" ]]; then
   exit 0
 fi
 
-for mode in chapterhost flowsurface windoweddom singlechapter; do
+for mode in windoweddom flowsurface singlechapter; do
   echo "Launch command for $mode:"
   echo "  HONEYCRISP_FLOW_ENGINE=$mode open -n \"$APP_PATH\" --args \"$BOOK_PATH\""
 done

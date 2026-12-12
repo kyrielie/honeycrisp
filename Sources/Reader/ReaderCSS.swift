@@ -1,24 +1,10 @@
 import Foundation
 
-/// CSS for chapters served by `EPUBResourceSchemeHandler` (roadmap M3, contract C4). The book's own
-/// stylesheets stay in the document; these two pieces come after them in source order:
-///
-/// - `stylesheet` is static, served as the `__app/reader.css` app resource and linked by `ServedChapter`.
-/// - `userBlock(_:)` depends on settings, is inlined by `ServedChapter` as `<style id="honeycrisp-user">`
-///   and is the only text a cosmetic patch has to replace.
-///
-/// Cascade design (proven by `ChapterHostCascadeTests`, not assumed):
-/// - Reset rules sit in `@layer app-reset`, so any unlayered book rule beats them.
-/// - Properties the user owns (font family, base size, text and background color, line height, link
-///   color, width and margins, image containment, code font) use `!important`; descendants inherit them.
-/// - Optional properties (alignment, hyphenation, paragraph spacing, bold weight) use bare element
-///   selectors without `!important`: a book class or inline style wins, a plain book element rule
-///   loses on source order. Paragraph indent uses `!important` when explicitly set (or when
-///   `removeParagraphIndents` is enabled with book-default indent) so user indent overrides Calibre
-///   and publisher `<p class="...">` rules while keeping `Book Default` untouched.
-/// - Never touched: italics, bold on classes, small caps, underline, `white-space`, `display`,
-///   direction, list styles, centered text.
-enum ChapterHostCSS {
+/// CSS for chapters served by `EPUBResourceSchemeHandler` (FRAMEWORK C4).
+/// - `stylesheet` is static, served as `__app/reader.css` and linked by `ServedChapter`.
+/// - `userBlock(_:)` depends on settings, is inlined as `<style id="honeycrisp-user">`,
+///   and is the only text a cosmetic patch replaces.
+enum ReaderCSS {
     static let stylesheet = """
         @layer app-reset {
             html { box-sizing: border-box; }
@@ -109,8 +95,6 @@ enum ChapterHostCSS {
         }
         """
 
-    /// Variables for every setting, plus the optional rules that exist only while the setting is on.
-    /// `EPUBParser.readerVarsCSS` stays the single definition of the variables.
     /// Conditional AO3 preface card and title-page styling (emitted only when `styleAO3Preface` is on).
     static let ao3PrefaceCSS = """
         #preface.ao3-preface-card {
@@ -167,7 +151,6 @@ enum ChapterHostCSS {
         if cosmetics.textAlignment != .book {
             css += "\np { text-align: var(--reader-text-align); }"
         }
-        // Same condition as `--reader-hyphens: auto` in `readerVarsCSS`.
         if cosmetics.hyphenate, EPUBParser.sanitizedLanguageTag(cosmetics.language) != nil {
             css += "\np { hyphens: var(--reader-hyphens); -webkit-hyphens: var(--reader-hyphens); }"
         }
@@ -186,9 +169,6 @@ enum ChapterHostCSS {
         return css
     }
 
-    /// Paged presentation (roadmap M4, contract C4/C8): the column CSS of `ReaderStyles.paginatedColumnCSS`, appended to
-    /// the user block so it follows the linked stylesheet in source order and wins its equal-importance rules (V7).
-    /// Only vertical body padding is zeroed so `paginatedColumnCSS`'s horizontal reading margins on `body` stay intact.
     static func pagedBlock(columnCSS: String) -> String {
         columnCSS + """
 
@@ -197,32 +177,9 @@ enum ChapterHostCSS {
             """
     }
 
-    /// Client-world script for a paged chapter: the shared pager (`PaginationJS`, unchanged), `qlSetup`, the
-    /// restore statement and the reveal. Numbers only reach it (`RestorePosition.bootstrapJS` writes integers and
-    /// clamped doubles), nothing from a book (contract C6).
-    ///
-    /// The script is injected at document end, which can be before the linked stylesheets have applied. Setup,
-    /// restore and reveal therefore run once the page has finished loading (at once if it already has): a column
-    /// count taken earlier is too small, and the restore would land short of the intended column.
     static func pagerBootstrap(cols: ColsPerScreen, restore: RestorePosition) -> String {
         PaginationJS.script + "\n(function () {\nfunction start() {\nwindow.qlSetup(\(cols.rawValue));\n" + restore.bootstrapJS
             + "\ndocument.documentElement.style.visibility = 'visible';\n}\n"
             + "if (document.readyState === 'complete') { start(); } else { window.addEventListener('load', start, { once: true }); }\n})();\n"
-    }
-}
-
-/// Everything `EPUBParser.paginatedColumnCSS` needs, as the reader computes it from the web view and settings.
-struct ChapterHostPagedGeometry: Equatable {
-    var viewportWidth: CGFloat
-    var viewportHeight: CGFloat
-    var colsPerScreen: ColsPerScreen
-    var paddingH: CGFloat
-    var paddingV: CGFloat
-    var maxWidth: CGFloat
-
-    var columnCSS: String {
-        ReaderStyles.paginatedColumnCSS(
-            viewportWidth: viewportWidth, viewportHeight: viewportHeight, colsPerScreen: colsPerScreen,
-            marginH: paddingH, marginV: paddingV, maxWidth: maxWidth)
     }
 }

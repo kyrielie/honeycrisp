@@ -7,7 +7,7 @@ import XCTest
 /// tests exist for `PaginationEngine` beyond `RestorePosition`).
 @MainActor
 final class ChapterHostPagedOffsetTests: XCTestCase {
-    private var harness: ChapterHostWindowHarness?
+    private var harness: FlowSurfaceTestHarness?
 
     override func tearDown() async throws {
         harness?.tearDown()
@@ -27,9 +27,9 @@ final class ChapterHostPagedOffsetTests: XCTestCase {
     }
 
     private func mount(restore: RestorePosition = .start, xhtml: ((Int) -> String)? = nil) async throws
-        -> ChapterHostWindowHarness
+        -> FlowSurfaceTestHarness
     {
-        let made = try await ChapterHostWindowHarness.makePaged(
+        let made = try await FlowSurfaceTestHarness.makePaged(
             in: self, restore: restore, chapterXHTML: xhtml ?? Self.longChapter)
         harness = made
         for _ in 0..<100 {
@@ -41,7 +41,7 @@ final class ChapterHostPagedOffsetTests: XCTestCase {
         return made
     }
 
-    private func client(_ harness: ChapterHostWindowHarness, _ body: String) async throws -> Any? {
+    private func client(_ harness: FlowSurfaceTestHarness, _ body: String) async throws -> Any? {
         try await harness.webView.callAsyncJavaScript(body, arguments: [:], in: nil, contentWorld: .defaultClient)
     }
 
@@ -86,8 +86,7 @@ final class ChapterHostPagedOffsetTests: XCTestCase {
         let before = intValue(try await client(harness, "return window.qlColumnCount();"))
         var bigger = ReaderCosmeticSettings.chapterHostFixture
         bigger.fontSizePercent = 150
-        let patched = try await harness.surface.applyCosmetics(bigger, to: harness.webView)
-        XCTAssertEqual(patched, 1)
+        try await harness.surface.applyCosmetics(bigger, to: harness.webView, mode: .paginated)
         let after = intValue(try await client(harness, "return window.qlColumnCount();"))
         XCTAssertGreaterThan(after, before, "larger text needs more columns")
         let visible = try await isOnScreen(offset: offset, in: harness)
@@ -102,7 +101,7 @@ final class ChapterHostPagedOffsetTests: XCTestCase {
         let offset = intValue(try await client(harness, "return window.qlOffsetAtCurrentColumn();"))
         XCTAssertGreaterThan(offset, 0)
         _ = try await harness.evaluate("document.documentElement.setAttribute('data-old', '1'); 'ok'")
-        let narrower = ChapterHostPagedGeometry(
+        let narrower = FlowPagedGeometry(
             viewportWidth: 600, viewportHeight: 500, colsPerScreen: .one, paddingH: 24, paddingV: 24, maxWidth: 700)
         try harness.surface.loadPaged(
             resource: 2, in: harness.package, into: harness.webView, geometry: narrower,
@@ -118,7 +117,7 @@ final class ChapterHostPagedOffsetTests: XCTestCase {
     }
 
     /// 'yes' when the character at `offset` (same text-node walk) has a box inside the visible page.
-    private func isOnScreen(offset: Int, in harness: ChapterHostWindowHarness) async throws -> String {
+    private func isOnScreen(offset: Int, in harness: FlowSurfaceTestHarness) async throws -> String {
         try await harness.evaluate(
             """
             (function () {

@@ -14,7 +14,7 @@ enum ServedChapter {
     /// Absolute path so it resolves under `honeycrisp-epub://book/` from a chapter at any depth.
     static let readerStylesheetLink = "<link rel=\"stylesheet\" type=\"text/css\" href=\"/\(readerStylesheetPath)\">"
 
-    /// Id of the inline `<style>` that carries the settings-dependent CSS (`ChapterHostCSS.userBlock`).
+    /// Id of the inline `<style>` that carries the settings-dependent CSS (`ReaderCSS.userBlock`).
     /// A cosmetic patch replaces this one element's text, so conditional rules can appear and disappear
     /// without a reload.
     static let userStyleID = "honeycrisp-user"
@@ -32,7 +32,7 @@ enum ServedChapter {
         )
     }
 
-    /// Full L2 chapter preparation for `ChapterHostSurface`.
+    /// Full L2 chapter preparation for `ChapterDocumentStrategy`.
     static func prepare(
         _ data: Data,
         fileURL: URL?,

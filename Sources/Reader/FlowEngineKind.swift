@@ -1,38 +1,34 @@
 import Foundation
 
-/// Selectable flowing reader engine for side-by-side architecture evaluation.
-/// Configured in Settings (General tab) or overridden via `HONEYCRISP_FLOW_ENGINE`.
+/// Selectable scroll-mode loading engine.
+/// Configured in Settings ("Scroll Loading") or overridden via `HONEYCRISP_FLOW_ENGINE`.
+/// Paged mode always uses `ChapterDocumentStrategy(.columns)` regardless of this setting.
 enum FlowEngineKind: String, CaseIterable, Codable, Sendable {
-    case chapterHost = "chapterhost"
-    case flowSurface = "flowsurface"
     case windowedDOM = "windoweddom"
+    case flowSurface = "flowsurface"
     case singleChapter = "singlechapter"
 
     static let environmentKey = "HONEYCRISP_FLOW_ENGINE"
 
     var label: String {
         switch self {
-        case .chapterHost:
-            return "Windowed Iframes (ChapterHost)"
-        case .flowSurface:
-            return "Merged Document (Legacy Flow)"
         case .windowedDOM:
-            return "Windowed Sections (Option C)"
+            return "Dynamic (Recommended)"
+        case .flowSurface:
+            return "Full Book"
         case .singleChapter:
-            return "Single Chapter (Option A)"
+            return "One Chapter at a Time"
         }
     }
 
     var subtitle: String {
         switch self {
-        case .chapterHost:
-            return "Up to 5 isolated chapter iframes in a scrolling shell with seamless chapter seams."
-        case .flowSurface:
-            return "Entire book concatenated into one HTML document with harvested styles."
         case .windowedDOM:
-            return "Single DOM with 3-5 mounted chapter sections, seamless seams, and no iframes."
+            return "Loads nearby chapters seamlessly as you scroll with low memory use."
+        case .flowSurface:
+            return "Loads the entire book upfront for a native scrollbar; high memory on very large books."
         case .singleChapter:
-            return "One top-level chapter at a time (Calibre style) with continuous overscroll handoff."
+            return "Loads one chapter at a time with publisher styles intact and seamless overscroll handoff."
         }
     }
 
@@ -45,13 +41,10 @@ enum FlowEngineKind: String, CaseIterable, Codable, Sendable {
         {
             return kind
         }
-        if environment[ChapterHostFlag.legacyEnvironmentKey] == "1" {
-            return .flowSurface
-        }
         return nil
     }
 
-    /// Resolves the active flow engine: environment override takes precedence over Settings.
+    /// Resolves the active scroll engine: environment override takes precedence over Settings.
     static func resolved(
         settingsValue: FlowEngineKind,
         environment: [String: String] = ProcessInfo.processInfo.environment

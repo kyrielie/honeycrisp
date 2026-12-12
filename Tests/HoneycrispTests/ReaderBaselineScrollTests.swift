@@ -46,7 +46,7 @@ extension ReaderBaselineTests {
     private func scrollRun(
         package: EPUBPackage, start: Int, boundaries: Int
     ) async throws -> ScrollRunResult {
-        let surface = ChapterHostSurface()
+        let surface = FlowSurfaceController(engineKind: .windowedDOM)
         let configuration = WKWebViewConfiguration()
         configuration.userContentController = WKUserContentController()
         surface.install(into: configuration)

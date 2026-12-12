@@ -1,82 +1,38 @@
+import AppKit
 import Foundation
 import WebKit
 
-/// The L3 surface protocol representing a flowing reader surface (FRAMEWORK contract C5).
-/// Concrete implementations include `ChapterHostSurface` (windowed iframes),
-/// `FlowSurface` (legacy merged document), `WindowedFlowSurface` (Option C windowed DOM sections),
-/// and `SingleChapterFlowSurface` (Option A single-chapter flow).
+/// Single L3 protocol representing a flowing/paginated reader surface (FRAMEWORK contract C5).
+/// Implemented by `FlowSurfaceController`, eliminating runtime downcasts and legacy capability flags.
 @MainActor
 protocol FlowingSurface: AnyObject {
-    /// Identifies which flowing engine implementation this surface provides.
-    var engineKind: FlowEngineKind { get }
+    /// Active scroll-mode loading engine (`windowedDOM`, `flowSurface`, or `singleChapter`).
+    var engineKind: FlowEngineKind { get set }
 
-    /// Content world where pagination scripts run: nil for merged document, `.defaultClient` for isolated surfaces.
-    var pagerContentWorld: WKContentWorld? { get }
+    /// Active presentation: `.scroll` or `.paged(FlowPagedGeometry)`.
+    var presentation: FlowPresentation { get }
 
-    /// Whether this surface supports reading position bookmarks.
-    var supportsBookmarks: Bool { get }
+    /// Pending in-memory restore target for mode toggles or structural reloads.
+    var pendingRestore: FlowRestore? { get set }
 
-    /// Whether reading progress is persisted to HistoryManager.
-    var persistsProgress: Bool { get }
-
-    /// Whether reading position is persisted to HistoryManager.
-    var persistsPosition: Bool { get }
-
-    /// Whether spine navigation requires paginationEngine.isReady == true.
-    var requiresEngineReadyForSpineNavigation: Bool { get }
-
-    /// Whether this surface manages scroll-mode windowing/rendering directly.
-    var managesScrollWindow: Bool { get }
-
-    /// Whether this surface manages paged-mode single-chapter loading directly.
-    var managesPagedChapter: Bool { get }
-
-    /// Whether this surface handles reading mode toggle internally.
-    var handlesReadingModeToggle: Bool { get }
-
-    /// Whether this surface handles structural settings reloads internally.
-    var handlesStructuralReload: Bool { get }
-
-    /// Whether this surface handles paginated resize debouncing internally.
-    var handlesPaginatedResize: Bool { get }
-
-    /// Whether scroll mode expects AppKit passive overscroll handoff at chapter edges (Option A).
-    var supportsOverscrollChapterHandoff: Bool { get }
-
-    /// Installs configuration, scheme handlers, and user scripts into WKWebViewConfiguration before view creation.
-    func install(into configuration: WKWebViewConfiguration)
-
-    /// Applies cosmetic updates live without reloading the document.
-    func applyCosmetics(_ cosmetics: ReaderCosmeticSettings, to webView: WKWebView, mode: ReadingMode) async throws
-
-    /// Evaluates navigation policy for the given navigation action.
-    func allowsNavigation(action: WKNavigationAction, currentURL: URL?) -> Bool
-
-    /// Called when navigation finishes to perform surface-specific setup. Returns true if handled.
-    func didFinishNavigation(in webView: WKWebView, paginationEngine: PaginationEngine?, colsPerScreen: ColsPerScreen) -> Bool
-
-    /// Target spine index and restore position when restoring paginated mode.
-    func targetForPaginatedRestore(fallbackIndex: Int, count: Int) -> (index: Int, restore: RestorePosition)?
-}
-
-extension FlowingSurface {
-    var supportsOverscrollChapterHandoff: Bool { false }
-}
-
-/// Shared L3 command surface implemented by modern hosted engines (`ChapterHostSurface`,
-/// `WindowedFlowSurface`, and `SingleChapterFlowSurface`) so `ReaderViewController` dispatches
-/// TOC, bookmarks, search, speech, auto-scroll, and mode toggling uniformly without downcasting.
-@MainActor
-protocol HostedFlowSurface: FlowingSurface {
-    var presentation: ChapterHostSurface.Presentation { get }
-    var pendingRestore: ChapterHostSurface.Restore? { get set }
+    /// Last reported scroll fraction within the current chapter (`0...1`).
     var lastReportedFraction: Double { get }
+
+    /// Top/bottom scroll edge state for Mode 3 overscroll chapter handoff.
     var scrollEdgeState: (atTop: Bool, atBottom: Bool) { get }
 
-    var onPositionChange: ((ChapterHostSurface.Position, Int, Int) -> Void)? { get set }
+    /// True when scroll mode expects AppKit passive overscroll handoff at chapter edges (Mode 3).
+    var supportsOverscrollChapterHandoff: Bool { get }
+
+    var onPositionChange: ((FlowPosition, Int, Int) -> Void)? { get set }
     var onPageAction: ((Bool) -> Void)? { get set }
     var onPagerPosition: ((Int?, Int?) -> Void)? { get set }
+    var onLargeBookNotice: ((String) -> Void)? { get set }
 
+    /// Installs configuration, scheme handler, and message handlers into `WKWebViewConfiguration`.
+    func install(into configuration: WKWebViewConfiguration)
+
+    /// Attaches an `EPUBPackage` and styling options to the surface.
     func attach(
         package: EPUBPackage,
         cosmetics: ReaderCosmeticSettings,
@@ -84,22 +40,34 @@ protocol HostedFlowSurface: FlowingSurface {
         hideImages: Bool
     )
 
+    /// Loads scroll mode around `index` (using the active `engineKind` strategy).
     func loadWindow(
         around index: Int,
         in package: EPUBPackage,
         into webView: WKWebView,
-        restoring: ChapterHostSurface.Restore?
+        restoring: FlowRestore?
     ) throws
 
+    /// Loads paged mode unconditionally via `ChapterDocumentStrategy(.columns)`.
     func loadPaged(
         resource index: Int,
         in package: EPUBPackage,
         into webView: WKWebView,
-        geometry: ChapterHostPagedGeometry,
+        geometry: FlowPagedGeometry,
         restore: RestorePosition
     ) throws
 
-    func firstVisiblePosition(in webView: WKWebView, x column: Double?) async throws -> ChapterHostSurface.Position?
+    /// Ensures `resource` is mounted/loaded in the active webView before issuing chapter-scoped commands.
+    @discardableResult
+    func ensureResident(resource: Int, in webView: WKWebView) async throws -> Bool
+
+    /// Applies cosmetic updates live without reloading the document.
+    func applyCosmetics(_ cosmetics: ReaderCosmeticSettings, to webView: WKWebView, mode: ReadingMode) async throws
+
+    /// Evaluates navigation policy for the given navigation action.
+    func allowsNavigation(action: WKNavigationAction, currentURL: URL?) -> Bool
+
+    func firstVisiblePosition(in webView: WKWebView, x column: Double?) async throws -> FlowPosition?
 
     @discardableResult
     func navigateTo(resource: Int, offset: Int?, in webView: WKWebView) async throws -> Bool
@@ -110,7 +78,7 @@ protocol HostedFlowSurface: FlowingSurface {
     @discardableResult
     func scrollToChapterEnd(resource: Int, in webView: WKWebView) async throws -> Bool
 
-    func readPageLocation(resource: Int, isPaged: Bool, in webView: WKWebView) async -> ChapterHostSurface.PageLocationResult
+    func readPageLocation(resource: Int, isPaged: Bool, in webView: WKWebView) async -> FlowPageLocationResult
 
     func setSearchTerm(_ term: String, in webView: WKWebView) async
     func activateSearchHit(resource: Int, offset: Int, isPaged: Bool, in webView: WKWebView) async
@@ -122,51 +90,8 @@ protocol HostedFlowSurface: FlowingSurface {
     func stopAutoScroll(in webView: WKWebView) async
 }
 
-extension HostedFlowSurface {
-    var scrollEdgeState: (atTop: Bool, atBottom: Bool) { (false, false) }
-
-    func firstVisiblePosition(in webView: WKWebView) async throws -> ChapterHostSurface.Position? {
+extension FlowingSurface {
+    func firstVisiblePosition(in webView: WKWebView) async throws -> FlowPosition? {
         try await firstVisiblePosition(in: webView, x: nil)
-    }
-}
-
-extension ChapterHostSurface: HostedFlowSurface {
-    var engineKind: FlowEngineKind { .chapterHost }
-    var pagerContentWorld: WKContentWorld? { .defaultClient }
-    var supportsBookmarks: Bool { true }
-    var persistsProgress: Bool { true }
-    var persistsPosition: Bool { true }
-    var requiresEngineReadyForSpineNavigation: Bool { true }
-    var managesScrollWindow: Bool { true }
-    var managesPagedChapter: Bool { true }
-    var handlesReadingModeToggle: Bool { true }
-    var handlesStructuralReload: Bool { true }
-    var handlesPaginatedResize: Bool { true }
-
-    func applyCosmetics(_ cosmetics: ReaderCosmeticSettings, to webView: WKWebView, mode: ReadingMode) async throws {
-        try await applyCosmetics(cosmetics, to: webView)
-    }
-
-    func allowsNavigation(action: WKNavigationAction, currentURL: URL?) -> Bool {
-        if case .paged = presentation, action.navigationType == .linkActivated,
-            let target = action.request.url, ChapterHostPaging.changesDocument(from: currentURL, to: target)
-        {
-            return false
-        }
-        if !Self.allowsNavigation(to: action.request.url) {
-            return false
-        }
-        return true
-    }
-
-    func didFinishNavigation(in webView: WKWebView, paginationEngine: PaginationEngine?, colsPerScreen: ColsPerScreen) -> Bool {
-        false
-    }
-
-    func targetForPaginatedRestore(fallbackIndex: Int, count: Int) -> (index: Int, restore: RestorePosition)? {
-        let target = ChapterHostPaging.pagedTarget(
-            for: pendingRestore, fallbackIndex: fallbackIndex, count: count)
-        pendingRestore = nil
-        return (target.index, target.restore)
     }
 }

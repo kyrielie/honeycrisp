@@ -1,14 +1,15 @@
 import Foundation
 
 /// Pure state machine for passive macOS trackpad/wheel overscroll chapter handoff
-/// in `SingleChapterFlowSurface` (Option A).
+/// in `ChapterDocumentStrategy` (One Chapter at a Time scroll mode).
 ///
 /// Observes scroll-wheel deltas without swallowing events:
 /// - Momentum events (`isMomentum == true`) never trigger a chapter turn, so trackpad
 ///   inertia finishes naturally against the chapter edge.
-/// - A gesture only arms if it begins while already resting at the top or bottom edge,
-///   preventing accidental jumps when a single swipe reaches the end of a chapter.
-/// - Cooldown prevents double-turning across rapid consecutive gestures.
+/// - While fingers are actively pushing past the top or bottom edge (`!isMomentum`),
+///   accumulates overscroll delta at the edge and transitions seamlessly once `threshold`
+///   is crossed, even if the gesture started slightly before reaching the edge.
+/// - Cooldown prevents double-turning across consecutive gestures.
 struct FlowOverscrollDetector {
     struct ScrollEdgeState: Equatable {
         var atTop: Bool
@@ -33,14 +34,13 @@ struct FlowOverscrollDetector {
     let legacyWheelThreshold: CGFloat
 
     private var accumulatedDeltaY: CGFloat = 0
-    private var gestureArmed: Bool = false
     private var legacyAccumulatedY: CGFloat = 0
     private var lastTriggerTime: TimeInterval?
 
     init(
-        threshold: CGFloat = 48.0,
-        cooldown: TimeInterval = 1.5,
-        legacyWheelThreshold: CGFloat = 12.0
+        threshold: CGFloat = 22.0,
+        cooldown: TimeInterval = 0.65,
+        legacyWheelThreshold: CGFloat = 6.0
     ) {
         self.threshold = threshold
         self.cooldown = cooldown
@@ -49,7 +49,6 @@ struct FlowOverscrollDetector {
 
     mutating func reset() {
         accumulatedDeltaY = 0
-        gestureArmed = false
         legacyAccumulatedY = 0
     }
 
@@ -61,7 +60,6 @@ struct FlowOverscrollDetector {
         now: TimeInterval
     ) -> OverscrollDirection? {
         if isMomentum {
-            gestureArmed = false
             accumulatedDeltaY = 0
             return nil
         }
@@ -69,12 +67,17 @@ struct FlowOverscrollDetector {
         switch phase {
         case .began:
             accumulatedDeltaY = 0
-            gestureArmed = edges.atTop || edges.atBottom
             return nil
 
         case .changed:
-            guard gestureArmed else { return nil }
-            accumulatedDeltaY += deltaY
+            if edges.atBottom && deltaY < 0 {
+                accumulatedDeltaY = min(0, accumulatedDeltaY) + deltaY
+            } else if edges.atTop && deltaY > 0 {
+                accumulatedDeltaY = max(0, accumulatedDeltaY) + deltaY
+            } else {
+                accumulatedDeltaY = 0
+                return nil
+            }
             return evaluateThreshold(
                 accumulated: accumulatedDeltaY,
                 limit: threshold,
@@ -83,7 +86,6 @@ struct FlowOverscrollDetector {
             )
 
         case .ended, .cancelled:
-            gestureArmed = false
             accumulatedDeltaY = 0
             return nil
 

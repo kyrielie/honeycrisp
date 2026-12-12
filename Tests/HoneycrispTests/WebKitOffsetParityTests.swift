@@ -46,9 +46,8 @@ final class WebKitOffsetParityTests: XCTestCase {
         let result = try await webView.evaluateJavaScript(script)
         let webOffsets = try XCTUnwrap((result as? [NSNumber])?.map(\.intValue))
 
-        // FlowDocumentBuilder wraps each chapter in `<section ...>\n...\n</section>`,
-        // adding 1 leading newline text node before the first chapter element.
-        XCTAssertEqual(webOffsets.map { $0 - 1 }, swiftOffsets)
+        // Section wrappers omit leading/trailing newlines for exact 0-char C2 parity.
+        XCTAssertEqual(webOffsets, swiftOffsets)
     }
 
     func testSyntheticFixtureCapturesKnownResourceAndLinkBugs() throws {
