@@ -304,9 +304,11 @@ extension Notification.Name {
 final class SettingsManager {
     static let shared = SettingsManager()
     static let settingsChangedNotification = Notification.Name("ReaderSettingsChanged")
+    static let flowEngineChangedNotification = Notification.Name("readerFlowEngineChanged")
 
     let defaults: UserDefaults
     let themeStore: ThemeStore
+    private var isBatchingNotifications = false
 
     /// `defaults` is injectable so tests can use an isolated suite instead of the app's domain.
     init(defaults: UserDefaults = AppStorageIsolation.userDefaults, themeStore: ThemeStore? = nil) {
@@ -742,6 +744,25 @@ final class SettingsManager {
         set { defaults.set(newValue.rawValue, forKey: "readerDefaultReadingMode"); notifyChange() }
     }
 
+    /// Selected flowing reader engine for side-by-side evaluation.
+    /// Overridden by `HONEYCRISP_FLOW_ENGINE` (or `HONEYCRISP_LEGACY_FLOW=1`) when set in the environment.
+    var flowEngine: FlowEngineKind {
+        get {
+            guard let raw = defaults.string(forKey: "readerFlowEngine"),
+                let kind = FlowEngineKind(rawValue: raw)
+            else { return .chapterHost }
+            return kind
+        }
+        set {
+            let previous = flowEngine
+            defaults.set(newValue.rawValue, forKey: "readerFlowEngine")
+            notifyChange()
+            if previous != newValue {
+                NotificationCenter.default.post(name: Self.flowEngineChangedNotification, object: nil)
+            }
+        }
+    }
+
     var autoScrollSpeed: Double {
         get {
             defaults.object(forKey: "readerAutoScrollSpeed") == nil
@@ -997,6 +1018,12 @@ final class SettingsManager {
     /// e.g. it was one of the just-restored defaults, in which case it's
     /// simply added back rather than reselected).
     func resetReaderToDefaults() {
+        performBatchedUpdate(structural: true) {
+            resetReaderToDefaultsBody()
+        }
+    }
+
+    private func resetReaderToDefaultsBody() {
         var list = themes
 
         // Restore any of the three default themes (Original/Quiet/Paper) that
@@ -1047,31 +1074,51 @@ final class SettingsManager {
     /// RebindableAction.defaultBinding. Backs the "Reset All to Defaults"
     /// button on the General tab.
     func resetAllToDefaults() {
-        formatFirstChapter = false
-        removeParagraphIndents = false
-        styleAO3Preface = false
-        ao3WorkLayoutOrder = .ao3Web
-        collapseSpacerParagraphs = false
-        hideImages = false
-        skipCoverWhenOpening = false
-        autoScrollSpeed = 60
-        adjustScrollSpeedWhilePaging = true
-        spacebarAdvancesPage = true
-        speechVoiceIdentifier = nil
-        speechRate = AVSpeechUtteranceDefaultSpeechRate
-        speechHighlight = true
-        speechHighlightWord = true
-        speechFollow = true
-        defaultReadingMode = .scroll
-        colsPerScreen = .one
-        newBookOpensIn = .newWindow
-        resetReaderToDefaults()
-        keyBindings = Dictionary(uniqueKeysWithValues: RebindableAction.allCases.map { ($0, $0.defaultBinding) })
+        performBatchedUpdate(structural: true) {
+            formatFirstChapter = false
+            removeParagraphIndents = false
+            styleAO3Preface = false
+            ao3WorkLayoutOrder = .ao3Web
+            collapseSpacerParagraphs = false
+            hideImages = false
+            skipCoverWhenOpening = false
+            autoScrollSpeed = 60
+            adjustScrollSpeedWhilePaging = true
+            spacebarAdvancesPage = true
+            speechVoiceIdentifier = nil
+            speechRate = AVSpeechUtteranceDefaultSpeechRate
+            speechHighlight = true
+            speechHighlightWord = true
+            speechFollow = true
+            defaultReadingMode = .scroll
+            flowEngine = .chapterHost
+            colsPerScreen = .one
+            newBookOpensIn = .newWindow
+            resetReaderToDefaultsBody()
+            keyBindings = Dictionary(uniqueKeysWithValues: RebindableAction.allCases.map { ($0, $0.defaultBinding) })
+        }
+    }
+
+    private func performBatchedUpdate(structural: Bool, _ body: () -> Void) {
+        if isBatchingNotifications {
+            body()
+            return
+        }
+        isBatchingNotifications = true
+        defer { isBatchingNotifications = false }
+        body()
+        isBatchingNotifications = false
+        if structural {
+            notifyStructuralChange()
+        } else {
+            notifyCosmeticChange()
+        }
     }
 
     // MARK: -
 
     private func notifyChange() {
+        guard !isBatchingNotifications else { return }
         NotificationCenter.default.post(name: Self.settingsChangedNotification, object: nil)
     }
 
@@ -1079,11 +1126,13 @@ final class SettingsManager {
     /// HistorySettingsViewController) still watching the old generic notification
     /// keeps working unchanged.
     func notifyCosmeticChange() {
+        guard !isBatchingNotifications else { return }
         NotificationCenter.default.post(name: .readerCosmeticSettingsChanged, object: nil)
         notifyChange()
     }
 
     private func notifyStructuralChange() {
+        guard !isBatchingNotifications else { return }
         NotificationCenter.default.post(name: .readerStructuralSettingsChanged, object: nil)
         notifyChange()
     }

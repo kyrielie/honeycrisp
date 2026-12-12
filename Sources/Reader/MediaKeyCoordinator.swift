@@ -55,18 +55,15 @@ final class MediaKeyCoordinator {
     nonisolated func performOnMain(
         _ block: @escaping @MainActor () -> MPRemoteCommandHandlerStatus
     ) -> MPRemoteCommandHandlerStatus {
-        let invokeOnMain: () -> MPRemoteCommandHandlerStatus = {
+        if Thread.isMainThread {
             if #available(macOS 14.0, *) {
                 return MainActor.assumeIsolated { block() }
             }
-            return unsafeBitCast(block, to: (() -> MPRemoteCommandHandlerStatus).self)()
         }
-        if Thread.isMainThread {
-            return invokeOnMain()
+        Task { @MainActor in
+            _ = block()
         }
-        return DispatchQueue.main.sync {
-            invokeOnMain()
-        }
+        return .success
     }
 
     private func currentReader() -> ReaderViewController? {

@@ -9,12 +9,14 @@ enum ChapterSearch {
         for term: String,
         in package: EPUBPackage,
         limit: Int = 250,
-        options: ChapterTransformOptions = .init()
+        options: ChapterTransformOptions = .init(),
+        isCancelled: () -> Bool = { false }
     ) -> [BookSearchResult] {
         let query = term.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return [] }
+        guard !query.isEmpty, !isCancelled() else { return [] }
         var results: [BookSearchResult] = []
         let texts = (try? ChapterPipeline.renderAll(count: package.spineURLs.count) { index -> ChapterText? in
+            if isCancelled() { return nil }
             let url = package.spineURLs[index]
             let mediaType = package.spine.indices.contains(index)
                 ? package.manifest[package.spine[index].manifestID]?.mediaType
@@ -29,34 +31,47 @@ enum ChapterSearch {
         }) ?? []
 
         for (index, maybeText) in texts.enumerated() {
+            if isCancelled() { return [] }
             guard let text = maybeText else { continue }
-            let nsText = text.string as NSString
-            var searchRange = NSRange(location: 0, length: nsText.length)
-            while searchRange.length > 0 && results.count < limit {
-                let match = nsText.range(of: query, options: [.caseInsensitive, .diacriticInsensitive], range: searchRange)
-                guard match.location != NSNotFound else { break }
-                let nextLocation = NSMaxRange(match)
-                searchRange = NSRange(location: nextLocation, length: nsText.length - nextLocation)
-
-                let intersectsHidden = text.hiddenRanges.contains { hidden in
-                    NSIntersectionRange(match, hidden).length > 0
-                } || text.speechSkipRanges.contains { skipped in
-                    NSIntersectionRange(match, skipped).length > 0
-                }
-                if intersectsHidden { continue }
-
-                let before = max(0, match.location - 65)
-                let after = min(nsText.length, NSMaxRange(match) + 90)
-                var excerpt = nsText.substring(with: NSRange(location: before, length: after - before))
-                    .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                if before > 0 { excerpt = "…" + excerpt }
-                if after < nsText.length { excerpt += "…" }
-                results.append(BookSearchResult(spineIndex: index, characterOffset: match.location, excerpt: excerpt))
-            }
-            if results.count >= limit { break }
+            let remaining = limit - results.count
+            guard remaining > 0 else { break }
+            results.append(contentsOf: matches(for: query, in: text, spineIndex: index, limit: remaining))
         }
         return results
+    }
+
+    private static func matches(
+        for query: String,
+        in text: ChapterText,
+        spineIndex: Int,
+        limit: Int
+    ) -> [BookSearchResult] {
+        var found: [BookSearchResult] = []
+        let nsText = text.string as NSString
+        var searchRange = NSRange(location: 0, length: nsText.length)
+        while searchRange.length > 0 && found.count < limit {
+            let match = nsText.range(of: query, options: [.caseInsensitive, .diacriticInsensitive], range: searchRange)
+            guard match.location != NSNotFound else { break }
+            let nextLocation = NSMaxRange(match)
+            searchRange = NSRange(location: nextLocation, length: nsText.length - nextLocation)
+
+            if isHiddenMatch(match, in: text) { continue }
+
+            let before = max(0, match.location - 65)
+            let after = min(nsText.length, NSMaxRange(match) + 90)
+            var excerpt = nsText.substring(with: NSRange(location: before, length: after - before))
+                .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if before > 0 { excerpt = "…" + excerpt }
+            if after < nsText.length { excerpt += "…" }
+            found.append(BookSearchResult(spineIndex: spineIndex, characterOffset: match.location, excerpt: excerpt))
+        }
+        return found
+    }
+
+    private static func isHiddenMatch(_ match: NSRange, in text: ChapterText) -> Bool {
+        text.hiddenRanges.contains { NSIntersectionRange(match, $0).length > 0 }
+            || text.speechSkipRanges.contains { NSIntersectionRange(match, $0).length > 0 }
     }
 
     static func speechText(

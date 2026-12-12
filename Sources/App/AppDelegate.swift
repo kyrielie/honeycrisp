@@ -163,6 +163,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        ReaderWindowController.flushAllOpenWindowPositions()
         SettingsManager.shared.themeStore.flushPendingWrites()
     }
 

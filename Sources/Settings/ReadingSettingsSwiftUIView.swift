@@ -3,14 +3,14 @@ import SwiftUI
 
 /// Reading tab in Settings: Auto-Scroll, Paging, and Text-to-Speech.
 struct ReadingSettingsSwiftUIView: View {
-    @StateObject private var model = ReaderSettingsObservable()
-    private let voices: [AVSpeechSynthesisVoice] = AVSpeechSynthesisVoice.speechVoices()
-        .sorted { lhs, rhs in
-            if lhs.language == rhs.language {
-                return lhs.name < rhs.name
-            }
-            return lhs.language < rhs.language
-        }
+    @ObservedObject private var model: ReaderSettingsObservable
+    @State private var voices: [AVSpeechSynthesisVoice] = []
+    @State private var didLoadVoices = false
+
+    @MainActor
+    init(model: ReaderSettingsObservable? = nil) {
+        self.model = model ?? ReaderSettingsObservable()
+    }
 
     var body: some View {
         Form {
@@ -19,6 +19,20 @@ struct ReadingSettingsSwiftUIView: View {
             speechSection
         }
         .formStyle(.grouped)
+        .task {
+            guard !didLoadVoices else { return }
+            let loaded = await Task.detached(priority: .userInitiated) {
+                AVSpeechSynthesisVoice.speechVoices()
+                    .sorted { lhs, rhs in
+                        if lhs.language == rhs.language {
+                            return lhs.name < rhs.name
+                        }
+                        return lhs.language < rhs.language
+                    }
+            }.value
+            voices = loaded
+            didLoadVoices = true
+        }
     }
 
     private var navigationSection: some View {
@@ -45,6 +59,7 @@ struct ReadingSettingsSwiftUIView: View {
     }
 
     private var hasUnavailableSavedVoice: Bool {
+        guard didLoadVoices else { return false }
         let saved = model.speechVoiceIdentifier
         return !saved.isEmpty && !voices.contains { $0.identifier == saved }
     }

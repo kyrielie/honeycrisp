@@ -52,38 +52,3 @@ final class SettingsValueFormatTests: XCTestCase {
         XCTAssertEqual(ReaderCSSSanitizer.lineHeight(1.8), 1.8)
     }
 }
-
-final class ValueSliderControlMathTests: XCTestCase {
-    func testClampBoundsAndNonFinite() {
-        XCTAssertEqual(ValueSliderControl.clamp(5, to: 1...3), 3)
-        XCTAssertEqual(ValueSliderControl.clamp(-5, to: 1...3), 1)
-        XCTAssertEqual(ValueSliderControl.clamp(.nan, to: 1...3), 1)
-    }
-
-    func testSnapCountsStepsFromLowerBound() {
-        // Line height 1.2...2.4 in 0.1 steps: 1.26 snaps to 1.3, not to a multiple of 0.1 from zero.
-        XCTAssertEqual(ValueSliderControl.snap(1.26, range: 1.2...2.4, step: 0.1, fractionDigits: 2), 1.3)
-        XCTAssertEqual(ValueSliderControl.snap(1.234, range: 1.2...2.4, step: 0.1, fractionDigits: 2), 1.2)
-        // Max width 320...1400 in 20 px steps.
-        XCTAssertEqual(ValueSliderControl.snap(333, range: 320...1400, step: 20, fractionDigits: 0), 340)
-        XCTAssertEqual(ValueSliderControl.snap(329, range: 320...1400, step: 20, fractionDigits: 0), 320)
-    }
-
-    func testSnapClampsAndHandlesBadInput() {
-        XCTAssertEqual(ValueSliderControl.snap(9_999, range: 0...120, step: 4, fractionDigits: 0), 120)
-        XCTAssertEqual(ValueSliderControl.snap(-50, range: 0...120, step: 4, fractionDigits: 0), 0)
-        XCTAssertEqual(ValueSliderControl.snap(.nan, range: 0...120, step: 4, fractionDigits: 0), 0)
-        XCTAssertEqual(ValueSliderControl.snap(10, range: 0...120, step: 0, fractionDigits: 0), 0)
-    }
-
-    func testSnapQuarterEmSteps() {
-        XCTAssertEqual(ValueSliderControl.snap(1.1, range: 0...3, step: 0.25, fractionDigits: 2), 1.0)
-        XCTAssertEqual(ValueSliderControl.snap(1.2, range: 0...3, step: 0.25, fractionDigits: 2), 1.25)
-        XCTAssertEqual(ValueSliderControl.snap(0.9, range: 0...3, step: 0.25, fractionDigits: 2), 1.0)
-    }
-
-    func testRoundedToDigits() {
-        XCTAssertEqual(ValueSliderControl.roundedToDigits(1.2345, fractionDigits: 2), 1.23)
-        XCTAssertEqual(ValueSliderControl.roundedToDigits(700.4, fractionDigits: 0), 700)
-    }
-}

@@ -240,4 +240,32 @@ final class HistoryManagerTests: XCTestCase {
     private func makeManager(maxEntries: Int = 100) -> HistoryManager {
         HistoryManager(defaults: defaults, key: "history", maxEntries: maxEntries)
     }
+
+    func testResolveURLUpdatesStoredURLWhenBookmarkResolvesToMovedFile() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("HistoryMove-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let originalURL = tempDir.appendingPathComponent("original.epub")
+        let movedURL = tempDir.appendingPathComponent("moved.epub")
+        try Data("stub".utf8).write(to: originalURL)
+
+        let manager = makeManager()
+        manager.record(url: originalURL, title: "Moved Book")
+        manager.updatePosition(url: originalURL, spineIndex: 2, characterOffset: 120, fraction: 0.4)
+
+        try FileManager.default.moveItem(at: originalURL, to: movedURL)
+        guard let entry = manager.entries.first, entry.bookmarkData != nil else { return }
+
+        let resolved = manager.resolveURL(for: entry)
+        XCTAssertEqual(resolved?.standardizedFileURL.resolvingSymlinksInPath(), movedURL.standardizedFileURL.resolvingSymlinksInPath())
+        XCTAssertEqual(
+            manager.entries.first?.url.standardizedFileURL.resolvingSymlinksInPath(),
+            movedURL.standardizedFileURL.resolvingSymlinksInPath()
+        )
+        let saved = manager.savedPosition(for: try XCTUnwrap(resolved))
+        XCTAssertEqual(saved?.spineIndex, 2)
+        XCTAssertEqual(saved?.characterOffset, 120)
+    }
 }

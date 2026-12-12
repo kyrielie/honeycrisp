@@ -5,7 +5,7 @@ import Foundation
 
 struct HistoryEntry: Codable, Identifiable {
     let id: UUID
-    let url: URL
+    var url: URL
     let title: String
     let openedAt: Date
     var bookmarkData: Data?
@@ -72,6 +72,7 @@ final class HistoryManager {
     private let maxEntries: Int
 
     private(set) var entries: [HistoryEntry] = []
+    private var encodedEntryCache: [UUID: Data] = [:]
     /// Stored array elements this build could not decode, as JSON. `save()` re-emits them after the
     /// decoded entries, so they are treated as the oldest items: they count toward `maxEntries` and are
     /// the first to be dropped when the cap is exceeded.
@@ -122,6 +123,7 @@ final class HistoryManager {
         entry.lastResourceFraction = existingResourceFraction
         entry.anchorLayout = existingAnchorLayout
         entries.insert(entry, at: 0)
+        encodedEntryCache.removeValue(forKey: entry.id)
 
         enforceCap()
         save()
@@ -146,6 +148,7 @@ final class HistoryManager {
         let clamped = min(100, max(0, percent))
         guard entries[idx].readingProgressPercent != clamped else { return }
         entries[idx].readingProgressPercent = clamped
+        encodedEntryCache.removeValue(forKey: entries[idx].id)
         save()
     }
 
@@ -166,6 +169,7 @@ final class HistoryManager {
         entries[idx].lastCharacterOffset = clampedOffset
         entries[idx].lastResourceFraction = clampedFraction
         entries[idx].anchorLayout = EPUBAnchor.currentLayout
+        encodedEntryCache.removeValue(forKey: entries[idx].id)
         save()
     }
 
@@ -192,12 +196,14 @@ final class HistoryManager {
 
     func remove(id: UUID) {
         entries.removeAll { $0.id == id }
+        encodedEntryCache.removeValue(forKey: id)
         save()
         notifyEntriesChanged()
     }
 
     func clearAll() {
         entries.removeAll()
+        encodedEntryCache.removeAll()
         // An explicit clear removes everything, including elements this build could not read.
         unreadableElements.removeAll()
         pendingQuarantine = nil
@@ -214,16 +220,28 @@ final class HistoryManager {
                 relativeTo: nil,
                 bookmarkDataIsStale: &stale
             ) {
-                if stale,
-                    let refreshed = try? resolved.bookmarkData(
-                        options: .withSecurityScope,
-                        includingResourceValuesForKeys: nil,
-                        relativeTo: nil
-                    ),
-                    let index = entries.firstIndex(where: { $0.id == entry.id })
-                {
-                    entries[index].bookmarkData = refreshed
-                    save()
+                if let index = entries.firstIndex(where: { $0.id == entry.id }) {
+                    var didUpdate = false
+                    if entries[index].url.standardizedFileURL.resolvingSymlinksInPath()
+                        != resolved.standardizedFileURL.resolvingSymlinksInPath()
+                    {
+                        entries[index].url = resolved
+                        didUpdate = true
+                    }
+                    if stale,
+                        let refreshed = try? resolved.bookmarkData(
+                            options: .withSecurityScope,
+                            includingResourceValuesForKeys: nil,
+                            relativeTo: nil
+                        )
+                    {
+                        entries[index].bookmarkData = refreshed
+                        didUpdate = true
+                    }
+                    if didUpdate {
+                        encodedEntryCache.removeValue(forKey: entries[index].id)
+                        save()
+                    }
                 }
                 return resolved
             }
@@ -238,10 +256,18 @@ final class HistoryManager {
         }
         let encoder = JSONEncoder()
         var elements: [Data] = []
+        elements.reserveCapacity(entries.count + unreadableElements.count)
+        let activeIDs = Set(entries.map(\.id))
+        encodedEntryCache = encodedEntryCache.filter { activeIDs.contains($0.key) }
         for entry in entries {
-            // Never write a partial list.
-            guard let element = try? encoder.encode(entry) else { return }
-            elements.append(element)
+            if let cached = encodedEntryCache[entry.id] {
+                elements.append(cached)
+            } else {
+                // Never write a partial list.
+                guard let element = try? encoder.encode(entry) else { return }
+                encodedEntryCache[entry.id] = element
+                elements.append(element)
+            }
         }
         elements.append(contentsOf: unreadableElements)
 

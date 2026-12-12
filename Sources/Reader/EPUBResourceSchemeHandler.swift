@@ -45,6 +45,11 @@ final class EPUBResourceSchemeHandler: NSObject, WKURLSchemeHandler {
     /// `__app` can never shadow them. Not book bytes.
     var appResources: [String: Data] = [:]
 
+    /// Optional lazy provider for app-generated resources not present in `appResources`
+    /// (for example on-demand chapter section fragments under `__app/section/{N}.html`).
+    /// Invoked on a background queue; keep it thread-safe.
+    var appResourceProvider: ((String) -> Data?)?
+
     /// Applied to chapter markup (`shouldTransform`) after it is read and before it is served. Runs on a
     /// background queue; keep it pure.
     var transform: ((Data, URL) -> Data)?
@@ -195,19 +200,41 @@ final class EPUBResourceSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     private func serveAppResource(key: String, url: URL, task: WKURLSchemeTask) {
-        guard let data = appResources[key] else {
+        var headers = responseHeaders
+        headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+        if let data = appResources[key] {
+            let response = Self.response(
+                for: url, fileURL: URL(fileURLWithPath: key), byteCount: data.count,
+                extraHeaders: headers, isAppResource: true)
+            task.didReceive(response)
+            task.didReceive(data)
+            task.didFinish()
+            return
+        }
+        guard let provider = appResourceProvider else {
             Self.log.error("Missing app resource: \(key, privacy: .public)")
             task.didFailWithError(URLError(.fileDoesNotExist))
             return
         }
-        var headers = responseHeaders
-        headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
-        let response = Self.response(
-            for: url, fileURL: URL(fileURLWithPath: key), byteCount: data.count,
-            extraHeaders: headers, isAppResource: true)
-        task.didReceive(response)
-        task.didReceive(data)
-        task.didFinish()
+        let id = ObjectIdentifier(task)
+        activeTasks.insert(id)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let data = provider(key)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.activeTasks.remove(id) else { return }
+                guard let data else {
+                    Self.log.error("Missing dynamic app resource: \(key, privacy: .public)")
+                    task.didFailWithError(URLError(.fileDoesNotExist))
+                    return
+                }
+                let response = Self.response(
+                    for: url, fileURL: URL(fileURLWithPath: key), byteCount: data.count,
+                    extraHeaders: headers, isAppResource: true)
+                task.didReceive(response)
+                task.didReceive(data)
+                task.didFinish()
+            }
+        }
     }
 
     func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {

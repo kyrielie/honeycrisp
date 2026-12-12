@@ -2,7 +2,12 @@ import SwiftUI
 
 /// Formatting tab in Settings: AO3 work formatting and whitespace normalization.
 struct FormattingSettingsSwiftUIView: View {
-    @StateObject private var model = ReaderSettingsObservable()
+    @ObservedObject private var model: ReaderSettingsObservable
+
+    @MainActor
+    init(model: ReaderSettingsObservable? = nil) {
+        self.model = model ?? ReaderSettingsObservable()
+    }
 
     var body: some View {
         Form {

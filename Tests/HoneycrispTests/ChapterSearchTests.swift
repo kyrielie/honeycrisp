@@ -185,4 +185,24 @@ final class ChapterSearchTests: XCTestCase {
         )
         XCTAssertTrue(results.isEmpty, "CSS inside body <style> tags must not produce search hits")
     }
+
+    func testSearchResultsReturnsEmptyImmediatelyWhenCancelled() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SearchCancel-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let ch = dir.appendingPathComponent("ch1.xhtml")
+        try "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>Orchard apples</p></body></html>"
+            .write(to: ch, atomically: true, encoding: .utf8)
+        let pkg = EPUBPackage(
+            rootFolder: dir,
+            spineURLs: [ch],
+            title: "Cancel",
+            author: "Author",
+            coverURL: nil
+        )
+        let results = ChapterSearch.searchResults(for: "Orchard", in: pkg, isCancelled: { true })
+        XCTAssertTrue(results.isEmpty)
+    }
 }

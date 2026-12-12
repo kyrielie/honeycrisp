@@ -23,6 +23,7 @@ final class FlowSurface: FlowingSurface {
 
     private(set) var presentationMode: ReadingMode = .scroll
 
+    var engineKind: FlowEngineKind { .flowSurface }
     var pagerContentWorld: WKContentWorld? { .defaultClient }
     var supportsBookmarks: Bool { true }
     var persistsProgress: Bool { true }

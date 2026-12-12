@@ -138,7 +138,7 @@ final class TOCParser {
 
     private func parseNCX(at url: URL, rootFolder: URL) -> [TOCEntry]? {
         guard let data = try? Data(contentsOf: url),
-              let doc = try? XMLDocument(data: data),
+              let doc = try? XMLDocument(data: data, options: [.nodeLoadExternalEntitiesNever]),
               let navPoints = (try? doc.nodes(forXPath: "//*[local-name()='navMap']/*[local-name()='navPoint']")) as? [XMLElement],
               !navPoints.isEmpty
         else { return nil }
@@ -197,7 +197,7 @@ final class TOCParser {
     }
 
     private func parseXMLNav(data: Data, baseURL: URL) -> [TOCEntry]? {
-        guard let doc = try? XMLDocument(data: data),
+        guard let doc = try? XMLDocument(data: data, options: [.nodeLoadExternalEntitiesNever]),
               let navs = try? doc.nodes(forXPath: "//*[local-name()='nav']") as? [XMLElement]
         else { return nil }
 

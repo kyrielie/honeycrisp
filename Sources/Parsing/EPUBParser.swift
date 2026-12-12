@@ -52,7 +52,7 @@ final class EPUBParser: NSObject {
         }
         let encryptionURL = metaInf.appendingPathComponent("encryption.xml")
         guard let data = try? Data(contentsOf: encryptionURL),
-            let document = try? XMLDocument(data: data)
+            let document = try? XMLDocument(data: data, options: [.nodeLoadExternalEntitiesNever])
         else { return false }
 
         let keyInfo = "//*[local-name()='EncryptedData']/*[local-name()='KeyInfo']"
@@ -89,17 +89,21 @@ final class EPUBParser: NSObject {
 
         if fm.fileExists(atPath: containerURL.path) {
             let containerData = try Data(contentsOf: containerURL)
-            let container = try XMLDocument(data: containerData)
+            let container = try XMLDocument(data: containerData, options: [.nodeLoadExternalEntitiesNever])
             if let rootAttr = try container.nodes(forXPath: "//*[local-name()='rootfile']/@full-path").first,
                let opfPath = rootAttr.stringValue {
                 let opfURL = extractedRoot.appendingPathComponent(opfPath)
-                return try parseOPF(at: opfURL)
+                guard Self.isContained(opfURL, within: extractedRoot) else {
+                    throw EPUBParseError.opfNotFound
+                }
+                return try parseOPF(at: opfURL, containerRoot: extractedRoot)
             }
         }
 
         if let enumerator = fm.enumerator(at: extractedRoot, includingPropertiesForKeys: nil) {
             for case let url as URL in enumerator where url.pathExtension.lowercased() == "opf" {
-                return try parseOPF(at: url)
+                guard Self.isContained(url, within: extractedRoot) else { continue }
+                return try parseOPF(at: url, containerRoot: extractedRoot)
             }
         }
 
@@ -110,9 +114,10 @@ final class EPUBParser: NSObject {
         for term: String,
         in package: EPUBPackage,
         limit: Int = 250,
-        options: ChapterTransformOptions = .init()
+        options: ChapterTransformOptions = .init(),
+        isCancelled: () -> Bool = { false }
     ) -> [BookSearchResult] {
-        ChapterSearch.searchResults(for: term, in: package, limit: limit, options: options)
+        ChapterSearch.searchResults(for: term, in: package, limit: limit, options: options, isCancelled: isCancelled)
     }
 
     func speechText(
@@ -132,10 +137,10 @@ final class EPUBParser: NSObject {
     }
 
     // swiftlint:disable:next cyclomatic_complexity function_body_length
-    private func parseOPF(at opfURL: URL) throws -> EPUBPackage {
+    private func parseOPF(at opfURL: URL, containerRoot: URL) throws -> EPUBPackage {
         let rootFolder = opfURL.deletingLastPathComponent()
         let opfData = try Data(contentsOf: opfURL)
-        let opf = try XMLDocument(data: opfData)
+        let opf = try XMLDocument(data: opfData, options: [.nodeLoadExternalEntitiesNever])
 
         let titleNode = (try opf.nodes(forXPath: "//*[local-name()='metadata']/*[local-name()='title']")).first as? XMLElement
         let authorNode = (try opf.nodes(forXPath: "//*[local-name()='metadata']/*[local-name()='creator']")).first as? XMLElement
@@ -166,9 +171,12 @@ final class EPUBParser: NSObject {
                 mediaTypeByID[id] = mediaType
                 let rawProperties = item.attribute(forName: "properties")?.stringValue ?? ""
                 let properties = Set(rawProperties.split(whereSeparator: \.isWhitespace).map(String.init))
+                guard let resolvedURL = Self.resolveContained(href, relativeTo: rootFolder, within: containerRoot) else {
+                    continue
+                }
                 manifest[id] = EPUBManifestItem(
                     id: id, href: href, mediaType: mediaType, properties: properties,
-                    url: Self.resolve(href, relativeTo: rootFolder))
+                    url: resolvedURL)
             }
         }
 
@@ -179,16 +187,16 @@ final class EPUBParser: NSObject {
         var coverURL: URL?
         let coverMeta = (try opf.nodes(forXPath: "//*[local-name()='metadata']/*[local-name()='meta'][@name='cover']")) as? [XMLElement]
         if let coverID = coverMeta?.first?.attribute(forName: "content")?.stringValue,
-            let coverHref = hrefByID[coverID] {
-            let decoded = coverHref.removingPercentEncoding ?? coverHref
-            let fileURL = URL(fileURLWithPath: decoded, relativeTo: rootFolder).standardizedFileURL
+            let coverHref = hrefByID[coverID],
+            let fileURL = Self.resolveContained(coverHref, relativeTo: rootFolder, within: containerRoot)
+        {
             if FileManager.default.fileExists(atPath: fileURL.path) { coverURL = fileURL }
         }
         if coverURL == nil {
             for (id, href) in hrefByID {
-                if href.lowercased().contains("cover"), let mt = mediaTypeByID[id], mt.hasPrefix("image/") {
-                    let decoded = href.removingPercentEncoding ?? href
-                    let fileURL = URL(fileURLWithPath: decoded, relativeTo: rootFolder).standardizedFileURL
+                if href.lowercased().contains("cover"), let mt = mediaTypeByID[id], mt.hasPrefix("image/"),
+                    let fileURL = Self.resolveContained(href, relativeTo: rootFolder, within: containerRoot)
+                {
                     if FileManager.default.fileExists(atPath: fileURL.path) { coverURL = fileURL; break }
                 }
             }
@@ -197,8 +205,9 @@ final class EPUBParser: NSObject {
         var spineItems: [EPUBSpineItem] = []
         let spineNodes = (try opf.nodes(forXPath: "//*[local-name()='spine']/*[local-name()='itemref']")) as? [XMLElement] ?? []
         for node in spineNodes {
-            if let ref = node.attribute(forName: "idref")?.stringValue, let href = hrefByID[ref] {
-                let url = Self.resolve(href, relativeTo: rootFolder)
+            if let ref = node.attribute(forName: "idref")?.stringValue, let href = hrefByID[ref],
+                let url = Self.resolveContained(href, relativeTo: rootFolder, within: containerRoot)
+            {
                 if ["xhtml", "html", "htm"].contains(url.pathExtension.lowercased()) {
                     spineItems.append(EPUBSpineItem(manifestID: ref, url: url, isLinear: node.attribute(forName: "linear")?.stringValue?.lowercased() != "no"))
                 }
@@ -227,6 +236,19 @@ final class EPUBParser: NSObject {
             navigationURL: navigationURL, landmarks: landmarks, language: language,
             publisher: publisher, identifier: identifier, publicationDate: publicationDate,
             bookDescription: bookDescription, subjects: subjects, isFixedLayout: isFixedLayout, ao3Metadata: ao3Metadata)
+    }
+
+    private static func isContained(_ url: URL, within root: URL) -> Bool {
+        let rootURL = root.resolvingSymlinksInPath().standardizedFileURL
+        let targetURL = url.resolvingSymlinksInPath().standardizedFileURL
+        let prefix = rootURL.path.hasSuffix("/") ? rootURL.path : rootURL.path + "/"
+        return targetURL.path.hasPrefix(prefix)
+    }
+
+    private static func resolveContained(_ href: String, relativeTo base: URL, within containerRoot: URL) -> URL? {
+        let resolved = resolve(href, relativeTo: base)
+        guard isContained(resolved, within: containerRoot) else { return nil }
+        return resolved
     }
 
     private static func resolve(_ href: String, relativeTo base: URL) -> URL {

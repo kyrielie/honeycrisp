@@ -20,6 +20,12 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         openWindows.count
     }
 
+    static func flushAllOpenWindowPositions() {
+        for controller in openWindows {
+            controller.readerViewController.flushPositionSaveSync()
+        }
+    }
+
     init() {
         let window = ReaderWindow(
             contentRect: NSRect(x: 100, y: 100, width: 780, height: 960),

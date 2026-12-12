@@ -106,8 +106,8 @@ final class ChapterHostWindowHarness {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: Any]])
     }
 
-    private static func writeBook(
-        chapters: Int, to root: URL, chapterXHTML: ((Int) -> String)?
+    static func writeBook(
+        chapters: Int, to root: URL, chapterXHTML: ((Int) -> String)? = nil
     ) throws -> EPUBPackage {
         let text = root.appendingPathComponent("Text", isDirectory: true)
         let styles = root.appendingPathComponent("Styles", isDirectory: true)

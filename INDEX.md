@@ -121,7 +121,7 @@ Target design: `docs/FRAMEWORK.md`. Plan and build status: `docs/ROADMAP.md` (se
 
 ### Settings (`Sources/Settings`)
 - `SettingsManager.swift` (1073): see section map below.
-- `SettingsWindowController.swift` (2382): see section map below.
+- `SettingsWindowController.swift`: `SettingsWindowController`, `SettingsTabViewController` (hosting SwiftUI panes `GeneralSettingsSwiftUIView`, `ReadingSettingsSwiftUIView`, `FormattingSettingsSwiftUIView`, `AppearanceSettingsSwiftUIView` backed by `ReaderSettingsObservable`), and `HistorySettingsViewController`.
 - `ThemeFileCodec.swift` (102): pure `ThemeFileCodec`: `encode(theme:)`, `decode(data:validSeedKeys:)` (keeps `id`, honors `seedKey` only when recognized, rejects unknown versions), `slug(for:)`, `filename(for:collisionIndex:)`; shares sanitizing with `ThemeExport.decode`.
 - `ThemeStore.swift` (342): `ThemeStore` (R19, M2.1): the only theme file I/O. Directory `Application Support/Honeycrisp/Themes` (injectable), in-memory `themes` cache, `setThemes(_:debounce:)` with a 250 ms trailing write, `flushPendingWrites()`, `rescanIfChanged()`, seed regeneration, corrupt files skipped and never rewritten.
 - `FanfictionSettingsViewController.swift` (125): the Formatting tab: Format for AO3, remove indents, collapse spacer paragraphs.
@@ -129,7 +129,6 @@ Target design: `docs/FRAMEWORK.md`. Plan and build status: `docs/ROADMAP.md` (se
   `.keyBindingsChanged`.
 - `ShortcutsSettingsViewController.swift` (238): key-capture rows for the Shortcuts tab.
 - `SettingsValueFormat.swift` (35): pure display strings and typed-number parsing for the Appearance sliders (em, px, line height).
-- `ValueSliderControl.swift` (180): slider plus editable field plus nudge stepper used by every numeric Appearance row; `commitsOnRelease` for settings that re-render the book, throttled live updates for the rest.
 - `ReaderContrast.swift` (128): pure luminance and contrast math, and `hitColors(background:text:)`,
   the search-hit palette (yellow with black on light pages, deep amber with white on dark; active
   hit keeps system selection colors plus an outline). Feeds `ReaderCosmeticSettings.hit*` and the

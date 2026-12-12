@@ -43,7 +43,7 @@ final class SearchBarViewController: NSViewController {
     // swiftlint:disable:next function_body_length
     override func loadView() {
         // Pill-shaped container
-        let root = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 410, height: 48))
+        let root = SearchBarContainerView(frame: NSRect(x: 0, y: 0, width: 410, height: 48))
         root.material = .hudWindow
         root.blendingMode = .withinWindow
         root.state = .active
@@ -51,9 +51,9 @@ final class SearchBarViewController: NSViewController {
         root.layer?.cornerRadius = 12
         root.layer?.masksToBounds = true
 
-        // Subtle border
-        root.layer?.borderColor = NSColor.separatorColor.cgColor
+        // Subtle border (refreshed dynamically when appearance changes)
         root.layer?.borderWidth = 0.5
+        root.refreshBorderColor()
 
         searchField = NSSearchField()
         searchField.placeholderString = "Search in book…"
@@ -68,6 +68,8 @@ final class SearchBarViewController: NSViewController {
         resultLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         resultLabel.textColor = .secondaryLabelColor
         resultLabel.translatesAutoresizingMaskIntoConstraints = false
+        resultLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        resultLabel.setContentHuggingPriority(.required, for: .horizontal)
         root.addSubview(resultLabel)
 
         prevButton = makeIconButton(symbol: "chevron.up", tip: "Previous result", action: #selector(prevTapped))
@@ -86,8 +88,6 @@ final class SearchBarViewController: NSViewController {
 
             resultLabel.leadingAnchor.constraint(equalTo: searchField.trailingAnchor, constant: 8),
             resultLabel.centerYAnchor.constraint(equalTo: searchField.centerYAnchor),
-            resultLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 52),
-            resultLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 0),
 
             prevButton.leadingAnchor.constraint(equalTo: resultLabel.trailingAnchor, constant: 4),
             prevButton.centerYAnchor.constraint(equalTo: searchField.centerYAnchor),
@@ -291,5 +291,18 @@ extension SearchBarViewController: NSTableViewDataSource, NSTableViewDelegate {
         guard selectedResultIndex != row else { return }
         selectedResultIndex = row
         delegate?.searchBar(self, didSelect: results[row])
+    }
+}
+
+private final class SearchBarContainerView: NSVisualEffectView {
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshBorderColor()
+    }
+
+    func refreshBorderColor() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.borderColor = NSColor.separatorColor.cgColor
+        }
     }
 }

@@ -234,4 +234,53 @@ final class FlowDocumentBuilderTests: XCTestCase {
         XCTAssertEqual(searchResults.count, 1)
         XCTAssertEqual(searchResults[0].characterOffset, 6)
     }
+
+    func testChapterTransformOptionsCurrentPropagatesAllFormattingFlagsToFlowDocument() throws {
+        let suiteName = "FlowOptions-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let themesDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FlowOptionsThemes-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: themesDir) }
+
+        let settings = SettingsManager(defaults: defaults, themeStore: ThemeStore(directoryURL: themesDir))
+        settings.formatFirstChapter = true
+        settings.collapseSpacerParagraphs = true
+        settings.removeParagraphIndents = true
+        settings.styleAO3Preface = true
+        settings.ao3WorkLayoutOrder = .titleFirst
+
+        let options = ChapterTransformOptions.current(from: settings)
+        XCTAssertTrue(options.formatAO3)
+        XCTAssertTrue(options.markSpacers)
+        XCTAssertTrue(options.removeParagraphIndents)
+        XCTAssertTrue(options.styleAO3Preface)
+        XCTAssertEqual(options.ao3LayoutOrder, .titleFirst)
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FlowOptionsBook-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let chURL = tempDir.appendingPathComponent("ch1.xhtml")
+        let xhtml = "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>\u{00A0}\u{00A0}Indented line.</p></body></html>"
+        try xhtml.write(to: chURL, atomically: true, encoding: .utf8)
+
+        let manifest = ["c1": EPUBManifestItem(id: "c1", href: "ch1.xhtml", mediaType: "application/xhtml+xml", properties: [], url: chURL)]
+        let spine = [EPUBSpineItem(manifestID: "c1", url: chURL, isLinear: true)]
+        let pkg = EPUBPackage(
+            rootFolder: tempDir,
+            spineURLs: [chURL],
+            title: "Indent Test",
+            author: "Author",
+            coverURL: nil,
+            manifest: manifest,
+            spine: spine
+        )
+
+        let docHTML = try FlowDocumentBuilder.buildDocument(package: pkg, options: options)
+        XCTAssertTrue(docHTML.contains("<p>Indented line.</p>"))
+        let pagedHTML = try FlowDocumentBuilder.buildPagedDocument(resource: 0, package: pkg, columnCSS: "", options: options)
+        XCTAssertTrue(pagedHTML.contains("<p>Indented line.</p>"))
+    }
 }

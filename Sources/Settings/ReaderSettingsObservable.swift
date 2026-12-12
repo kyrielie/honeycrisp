@@ -20,20 +20,12 @@ final class ReaderSettingsObservable: ObservableObject {
         if let indent = settings.paragraphIndent {
             self.lastCustomIndent = indent
         }
-        let center = NotificationCenter.default
-        let names: [Notification.Name] = [
-            SettingsManager.settingsChangedNotification,
-            .readerCosmeticSettingsChanged,
-            .readerStructuralSettingsChanged,
-        ]
-        for name in names {
-            center.publisher(for: name)
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] _ in
-                    self?.handleSettingsChanged()
-                }
-                .store(in: &cancellables)
-        }
+        NotificationCenter.default.publisher(for: SettingsManager.settingsChangedNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.handleSettingsChanged()
+            }
+            .store(in: &cancellables)
     }
 
     private func handleSettingsChanged() {
@@ -135,6 +127,11 @@ final class ReaderSettingsObservable: ObservableObject {
     var defaultReadingMode: ReadingMode {
         get { _ = revision; return settings.defaultReadingMode }
         set { settings.defaultReadingMode = newValue }
+    }
+
+    var flowEngine: FlowEngineKind {
+        get { _ = revision; return settings.flowEngine }
+        set { settings.flowEngine = newValue }
     }
 
     var colsPerScreen: ColsPerScreen {

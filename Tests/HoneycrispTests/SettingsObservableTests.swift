@@ -121,4 +121,19 @@ final class SettingsObservableTests: XCTestCase {
             "Avenir Next"
         )
     }
+
+    func testResetAllToDefaultsPostsSingleSettingsNotification() {
+        var notificationCount = 0
+        let observer = NotificationCenter.default.addObserver(
+            forName: SettingsManager.settingsChangedNotification,
+            object: nil,
+            queue: nil
+        ) { _ in
+            notificationCount += 1
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        settings.resetAllToDefaults()
+        XCTAssertEqual(notificationCount, 1)
+    }
 }

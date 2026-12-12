@@ -70,4 +70,25 @@ final class AVFoundationTTSEngineRangeTests: XCTestCase {
         let range = AVFoundationTTSEngine.stringRange(for: nsRange, in: text)
         XCTAssertNil(range)
     }
+
+    func testDelegateCallbacksFromBackgroundQueueAreSafe() {
+        let expectation = expectation(description: "Background delegate callbacks completed")
+        Task { @MainActor in
+            let engine = AVFoundationTTSEngine()
+            let staleUtterance = AVSpeechUtterance(string: "Hello world")
+            let synthesizer = AVSpeechSynthesizer()
+            DispatchQueue.global(qos: .userInitiated).async {
+                engine.speechSynthesizer(synthesizer, didStart: staleUtterance)
+                engine.speechSynthesizer(
+                    synthesizer,
+                    willSpeakRangeOfSpeechString: NSRange(location: 0, length: 5),
+                    utterance: staleUtterance
+                )
+                engine.speechSynthesizer(synthesizer, didFinish: staleUtterance)
+                engine.speechSynthesizer(synthesizer, didCancel: staleUtterance)
+                expectation.fulfill()
+            }
+        }
+        wait(for: [expectation], timeout: 5.0)
+    }
 }

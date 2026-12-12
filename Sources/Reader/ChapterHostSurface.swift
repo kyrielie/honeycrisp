@@ -261,7 +261,7 @@ final class ChapterHostSurface {
         }
         let result = try await webView.callAsyncJavaScript(
             "return window.honeycrispHost ? window.honeycrispHost.applyUserCSS(css) : 0;",
-            arguments: ["css": ChapterHostCSS.userBlock(cosmetics, hideImages: servedHideImages, styleAO3Preface: servedOptions.styleAO3Preface)],
+            arguments: ["css": ChapterHostCSS.userBlock(cosmetics, hideImages: servedHideImages, styleAO3Preface: servedOptions.styleAO3Preface, removeParagraphIndents: servedOptions.removeParagraphIndents)],
             in: nil, contentWorld: .defaultClient)
         return (result as? NSNumber)?.intValue ?? 0
     }

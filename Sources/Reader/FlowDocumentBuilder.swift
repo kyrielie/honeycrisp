@@ -105,13 +105,33 @@ enum FlowDocumentBuilder {
         }
     }
 
-    /// Renders a single chapter's HTML content inside a `<section class="hc-chapter">` wrapper.
-    static func renderSectionHTML(
+    /// Rendered inner HTML and optional explicit text direction (`rtl`, `ltr`, `auto`) for one chapter.
+    struct SectionFragment: Equatable {
+        let innerHTML: String
+        let direction: String?
+    }
+
+    private static func extractDirection(document: Document, body: Element) -> String? {
+        let candidates = [
+            try? body.attr("dir"),
+            try? document.select("html").first()?.attr("dir"),
+        ]
+        for candidate in candidates {
+            let trimmed = (candidate ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if trimmed == "rtl" || trimmed == "ltr" || trimmed == "auto" {
+                return trimmed
+            }
+        }
+        return nil
+    }
+
+    /// Renders a single chapter's sanitized inner HTML and optional `dir` attribute without `<section>` wrapper.
+    static func renderSectionFragment(
         html: String,
         context: SectionContext,
         options: ChapterTransformOptions = .init(),
         urlScheme: String? = defaultScheme
-    ) throws -> String {
+    ) throws -> SectionFragment {
         let syntax = ChapterMarkup.syntax(mediaType: context.mediaType, pathExtension: context.pathExtension)
         let parsedDoc = try? ChapterMarkup.parse(html, syntax: syntax)
         var targetBody = parsedDoc.flatMap { try? ChapterMarkup.body(of: $0) }
@@ -122,9 +142,10 @@ enum FlowDocumentBuilder {
             activeDoc = htmlDoc
         }
         guard let body = targetBody, let document = activeDoc else {
-            return "<section class=\"hc-chapter\" id=\"hc-r\(context.resource)\" data-resource=\"\(context.resource)\"></section>"
+            return SectionFragment(innerHTML: "", direction: nil)
         }
 
+        let direction = extractDirection(document: document, body: body)
         try ChapterMarkup.removeActiveContent(in: body)
         try ChapterTransforms.apply(
             options: options,
@@ -149,9 +170,60 @@ enum FlowDocumentBuilder {
         )
 
         let bodyHTML = try ChapterMarkup.bodyHTML(of: body)
+        return SectionFragment(innerHTML: bodyHTML, direction: direction)
+    }
+
+    /// Renders a single spine item's fragment (`innerHTML` + optional `dir`) from the package.
+    static func renderSectionFragment(
+        resource: Int,
+        package: EPUBPackage,
+        spineLookup: [URL: Int],
+        options: ChapterTransformOptions = .init(),
+        urlScheme: String? = defaultScheme
+    ) throws -> SectionFragment {
+        guard resource >= 0, resource < package.spineURLs.count else {
+            return SectionFragment(innerHTML: "", direction: nil)
+        }
+        let chapterURL = package.spineURLs[resource]
+        guard let data = try? Data(contentsOf: chapterURL) else {
+            return SectionFragment(innerHTML: "", direction: nil)
+        }
+        let decoded = ChapterDecoder.decode(data).text
+        let mediaType = package.spine.indices.contains(resource)
+            ? package.manifest[package.spine[resource].manifestID]?.mediaType
+            : nil
+        let context = SectionContext(
+            resource: resource,
+            chapterURL: chapterURL,
+            rootFolder: package.rootFolder,
+            spineLookup: spineLookup,
+            mediaType: mediaType,
+            pathExtension: chapterURL.pathExtension
+        )
+        return try renderSectionFragment(
+            html: decoded,
+            context: context,
+            options: options,
+            urlScheme: urlScheme
+        )
+    }
+
+    /// Renders a single chapter's HTML content inside a `<section class="hc-chapter">` wrapper.
+    static func renderSectionHTML(
+        html: String,
+        context: SectionContext,
+        options: ChapterTransformOptions = .init(),
+        urlScheme: String? = defaultScheme
+    ) throws -> String {
+        let fragment = try renderSectionFragment(
+            html: html, context: context, options: options, urlScheme: urlScheme)
+        let dirAttr = fragment.direction.map { " dir=\"\($0)\"" } ?? ""
+        if fragment.innerHTML.isEmpty {
+            return "<section class=\"hc-chapter\" id=\"hc-r\(context.resource)\" data-resource=\"\(context.resource)\"\(dirAttr)></section>"
+        }
         return """
-        <section class=\"hc-chapter\" id=\"hc-r\(context.resource)\" data-resource=\"\(context.resource)\">
-        \(bodyHTML)
+        <section class=\"hc-chapter\" id=\"hc-r\(context.resource)\" data-resource=\"\(context.resource)\"\(dirAttr)>
+        \(fragment.innerHTML)
         </section>
         """
     }

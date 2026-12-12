@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Honeycrisp: native macOS EPUB reader. Pure AppKit + WebKit (`@main` on `AppDelegate`), no SwiftUI.
+Honeycrisp: native macOS EPUB reader. AppKit + WebKit (`@main` on `AppDelegate`) with SwiftUI Settings panes.
 Read `INDEX.md` first to locate code; it maps files, sections, and common tasks.
 
 ## Documents (one of each)

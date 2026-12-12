@@ -67,16 +67,16 @@ enum ChapterHostCSS {
             border-left: 3px solid var(--reader-link);
             background-color: transparent !important;
         }
-        mark.ql-hit {
+        mark.ql-hit, mark.epub-search-hit {
             background-color: var(--reader-hit-bg) !important;
             color: var(--reader-hit-text) !important;
             border-radius: 2px;
         }
-        mark.ql-hit.ql-active {
+        mark.ql-hit.ql-active, mark.epub-search-hit.active {
             background-color: var(--reader-hit-active-bg) !important;
             color: var(--reader-hit-active-text) !important;
         }
-        #hc-speech-hl {
+        #hc-speech-hl, #hc-speech-overlay {
             position: absolute !important;
             left: 0 !important;
             top: 0 !important;
@@ -87,13 +87,13 @@ enum ChapterHostCSS {
             overflow: visible !important;
             z-index: 2147483640 !important;
         }
-        .hc-sp-s {
+        .hc-sp-s, .epub-speech-sentence {
             position: absolute !important;
             background-color: var(--reader-speech-bg) !important;
             border-radius: 3px !important;
             pointer-events: none !important;
         }
-        .hc-sp-w {
+        .hc-sp-w, .epub-speech-word {
             position: absolute !important;
             background-color: var(--reader-speech-word-bg) !important;
             border-radius: 3px !important;

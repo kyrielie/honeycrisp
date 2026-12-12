@@ -4,7 +4,12 @@ import SwiftUI
 /// Appearance tab in Settings: theme management, colors, typography, paragraph
 /// formatting, and reading column geometry in native macOS grouped form sections.
 struct AppearanceSettingsSwiftUIView: View {
-    @StateObject private var model = ReaderSettingsObservable()
+    @ObservedObject private var model: ReaderSettingsObservable
+
+    @MainActor
+    init(model: ReaderSettingsObservable? = nil) {
+        self.model = model ?? ReaderSettingsObservable()
+    }
     @State private var showResetConfirmation = false
 
     private let swatchColumns: [GridItem] = [

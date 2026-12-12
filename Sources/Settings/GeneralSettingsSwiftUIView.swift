@@ -2,7 +2,12 @@ import SwiftUI
 
 /// General tab in Settings, using native macOS grouped form sections.
 struct GeneralSettingsSwiftUIView: View {
-    @StateObject private var model = ReaderSettingsObservable()
+    @ObservedObject private var model: ReaderSettingsObservable
+
+    @MainActor
+    init(model: ReaderSettingsObservable? = nil) {
+        self.model = model ?? ReaderSettingsObservable()
+    }
     @State private var showResetConfirmation = false
 
     var body: some View {
@@ -54,6 +59,22 @@ struct GeneralSettingsSwiftUIView: View {
                     }
                 }
                 .pickerStyle(.segmented)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Picker("Flow engine", selection: $model.flowEngine) {
+                    ForEach(FlowEngineKind.allCases, id: \.self) { kind in
+                        Text(kind.label).tag(kind)
+                    }
+                }
+                Text(model.flowEngine.subtitle)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                if let envKind = FlowEngineKind.environmentOverride() {
+                    Text("Environment override active: \(envKind.label)")
+                        .font(.caption)
+                        .foregroundColor(.orange)
+                }
             }
 
             Toggle("Skip cover when opening a new book", isOn: $model.skipCoverWhenOpening)

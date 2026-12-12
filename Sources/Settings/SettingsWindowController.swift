@@ -65,15 +65,6 @@ final class SettingsPanelWindow: NSWindow {
         super.makeKeyAndOrderFront(sender)
         makeFirstResponder(nil)
     }
-
-    func resetWindowBehavior() {
-        styleMask.insert([.titled, .closable])
-        styleMask.remove(.resizable)
-    }
-
-    func addResizableBehavior() {
-        styleMask.insert([.titled, .closable, .resizable])
-    }
 }
 
 // MARK: - SwiftUI Pane Wrapper
@@ -103,6 +94,7 @@ private final class SwiftUISettingsPaneController<Content: View>: NSViewControll
 
 final class SettingsTabViewController: NSTabViewController {
     private static let lastTabDefaultsKey = "settingsLastSelectedTab"
+    private let sharedSettingsModel = ReaderSettingsObservable()
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -115,22 +107,22 @@ final class SettingsTabViewController: NSTabViewController {
         }
         let tabSpecs: [TabSpec] = [
             TabSpec(
-                makeViewController: { SwiftUISettingsPaneController(rootView: GeneralSettingsSwiftUIView()) },
+                makeViewController: { SwiftUISettingsPaneController(rootView: GeneralSettingsSwiftUIView(model: self.sharedSettingsModel)) },
                 label: "General",
                 symbol: "gear"
             ),
             TabSpec(
-                makeViewController: { SwiftUISettingsPaneController(rootView: ReadingSettingsSwiftUIView()) },
+                makeViewController: { SwiftUISettingsPaneController(rootView: ReadingSettingsSwiftUIView(model: self.sharedSettingsModel)) },
                 label: "Reading",
                 symbol: "text.book.closed"
             ),
             TabSpec(
-                makeViewController: { SwiftUISettingsPaneController(rootView: FormattingSettingsSwiftUIView()) },
+                makeViewController: { SwiftUISettingsPaneController(rootView: FormattingSettingsSwiftUIView(model: self.sharedSettingsModel)) },
                 label: "Formatting",
                 symbol: "sparkles.rectangle.stack"
             ),
             TabSpec(
-                makeViewController: { SwiftUISettingsPaneController(rootView: AppearanceSettingsSwiftUIView()) },
+                makeViewController: { SwiftUISettingsPaneController(rootView: AppearanceSettingsSwiftUIView(model: self.sharedSettingsModel)) },
                 label: "Appearance",
                 symbol: "paintbrush"
             ),
@@ -207,6 +199,8 @@ final class HistorySettingsViewController: NSViewController, SettingsPaneSizing 
     var preferredPaneSize: NSSize?
     let isResizableView = true
     private var tableView: NSTableView!
+    private var clearButton: NSButton!
+    private var emptyLabel: NSTextField!
     private var historyEntries: [HistoryEntry] = []
 
     override func loadView() {
@@ -217,36 +211,32 @@ final class HistorySettingsViewController: NSViewController, SettingsPaneSizing 
         scrollView.autohidesScrollers = true
         scrollView.translatesAutoresizingMaskIntoConstraints = false
 
-        tableView = NSTableView()
-        tableView.headerView = nil
-        tableView.rowHeight = 44
-        tableView.intercellSpacing = NSSize(width: 0, height: 0)
-        tableView.usesAlternatingRowBackgroundColors = true
-
-        let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("history"))
-        col.width = 620
-        col.resizingMask = .autoresizingMask
-        tableView.addTableColumn(col)
-        tableView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
-        tableView.dataSource = self
-        tableView.delegate = self
+        tableView = makeHistoryTableView()
 
         scrollView.documentView = tableView
 
-        let clearBtn = NSButton(title: "Clear History", target: self, action: #selector(clearHistory(_:)))
-        clearBtn.bezelStyle = .rounded
-        clearBtn.translatesAutoresizingMaskIntoConstraints = false
+        emptyLabel = NSTextField(labelWithString: "No recently opened books")
+        emptyLabel.font = NSFont.systemFont(ofSize: 13)
+        emptyLabel.textColor = .secondaryLabelColor
+        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        clearButton = NSButton(title: "Clear History", target: self, action: #selector(clearHistory(_:)))
+        clearButton.bezelStyle = .rounded
+        clearButton.translatesAutoresizingMaskIntoConstraints = false
 
         root.addSubview(scrollView)
-        root.addSubview(clearBtn)
+        root.addSubview(emptyLabel)
+        root.addSubview(clearButton)
 
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: root.topAnchor, constant: 20),
             scrollView.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
             scrollView.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -20),
-            scrollView.bottomAnchor.constraint(equalTo: clearBtn.topAnchor, constant: -12),
-            clearBtn.centerXAnchor.constraint(equalTo: root.centerXAnchor),
-            clearBtn.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -20),
+            scrollView.bottomAnchor.constraint(equalTo: clearButton.topAnchor, constant: -12),
+            emptyLabel.centerXAnchor.constraint(equalTo: scrollView.centerXAnchor),
+            emptyLabel.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor),
+            clearButton.centerXAnchor.constraint(equalTo: root.centerXAnchor),
+            clearButton.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -20),
         ])
 
         self.view = root
@@ -271,17 +261,79 @@ final class HistorySettingsViewController: NSViewController, SettingsPaneSizing 
     @objc private func reload() {
         historyEntries = HistoryManager.shared.entries
         tableView.reloadData()
+        let isEmpty = historyEntries.isEmpty
+        emptyLabel.isHidden = !isEmpty
+        clearButton.isEnabled = !isEmpty
     }
 
     @objc private func clearHistory(_ sender: Any?) {
-        HistoryManager.shared.clearAll()
-        reload()
+        guard !historyEntries.isEmpty else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Clear Reading History?"
+        alert.informativeText = "This removes all recently opened books and saved reading positions."
+        let clearAction = alert.addButton(withTitle: "Clear History")
+        clearAction.hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            HistoryManager.shared.clearAll()
+            self?.reload()
+        }
+
+        if let window = view.window {
+            alert.beginSheetModal(for: window, completionHandler: finish)
+        } else {
+            finish(alert.runModal())
+        }
+    }
+
+    @objc private func openSelectedHistoryRow(_ sender: Any?) {
+        let row = tableView.clickedRow >= 0 ? tableView.clickedRow : tableView.selectedRow
+        guard historyEntries.indices.contains(row) else { return }
+        let entry = historyEntries[row]
+        HistoryEntryOpener.open(
+            entry,
+            onOpen: { url in
+                if let appDelegate = NSApp.delegate as? AppDelegate {
+                    appDelegate.application(NSApp, open: [url])
+                } else {
+                    let wc = ReaderWindowController()
+                    wc.showWindow(nil)
+                    wc.loadEPUB(at: url)
+                }
+            },
+            onRemoved: { [weak self] in
+                self?.reload()
+            }
+        )
+    }
+
+    private func makeHistoryTableView() -> NSTableView {
+        let table = NSTableView()
+        table.headerView = nil
+        table.rowHeight = 44
+        table.intercellSpacing = NSSize(width: 0, height: 0)
+        table.usesAlternatingRowBackgroundColors = true
+        let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("history"))
+        col.width = 620
+        col.resizingMask = .autoresizingMask
+        table.addTableColumn(col)
+        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        table.dataSource = self
+        table.delegate = self
+        table.target = self
+        table.doubleAction = #selector(openSelectedHistoryRow(_:))
+        return table
     }
 
     deinit { NotificationCenter.default.removeObserver(self) }
 }
 
 extension HistorySettingsViewController: NSTableViewDataSource, NSTableViewDelegate {
+    private static let cellIdentifier = NSUserInterfaceItemIdentifier("HistorySettingsCellView")
+
     func numberOfRows(in tableView: NSTableView) -> Int {
         historyEntries.count
     }
@@ -289,32 +341,27 @@ extension HistorySettingsViewController: NSTableViewDataSource, NSTableViewDeleg
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard historyEntries.indices.contains(row) else { return nil }
         let entry = historyEntries[row]
-        let cell = HistorySettingsCellView()
+        let cell =
+            (tableView.makeView(withIdentifier: Self.cellIdentifier, owner: self) as? HistorySettingsCellView)
+            ?? {
+                let view = HistorySettingsCellView()
+                view.identifier = Self.cellIdentifier
+                return view
+            }()
         cell.configure(with: entry)
         return cell
     }
 
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { true }
-
-    func tableViewSelectionDidChange(_ notification: Notification) {
-        let row = tableView.selectedRow
-        guard historyEntries.indices.contains(row) else { return }
-        let entry = historyEntries[row]
-        HistoryEntryOpener.open(
-            entry,
-            onOpen: { url in
-                let wc = ReaderWindowController()
-                wc.showWindow(nil)
-                wc.loadEPUB(at: url)
-            },
-            onRemoved: { [weak self] in
-                self?.reload()
-            }
-        )
-    }
 }
 
 final class HistorySettingsCellView: NSTableCellView {
+    private static let relativeDateFormatter: RelativeDateTimeFormatter = {
+        let fmt = RelativeDateTimeFormatter()
+        fmt.unitsStyle = .abbreviated
+        return fmt
+    }()
+
     private let titleLabel = NSTextField(labelWithString: "")
     private let detailLabel = NSTextField(labelWithString: "")
 
@@ -347,9 +394,7 @@ final class HistorySettingsCellView: NSTableCellView {
             ? entry.url.deletingPathExtension().lastPathComponent
             : entry.title
 
-        let fmt = RelativeDateTimeFormatter()
-        fmt.unitsStyle = .abbreviated
-        let dateStr = fmt.localizedString(for: entry.openedAt, relativeTo: Date())
+        let dateStr = Self.relativeDateFormatter.localizedString(for: entry.openedAt, relativeTo: Date())
         let pctStr = entry.readingProgressPercent > 0 ? "\(entry.readingProgressPercent)% read" : "Not started"
         detailLabel.stringValue = "\(dateStr) • \(pctStr)"
     }

@@ -8,10 +8,9 @@
 import AVFoundation
 import Foundation
 
-private final class UtteranceTask: Equatable {
+private final class UtteranceTask: Equatable, Sendable {
     let id = UUID()
     let text: String
-    var isCancelled: Bool = false
 
     init(text: String) {
         self.text = text
@@ -60,6 +59,7 @@ final class AVFoundationTTSEngine: NSObject, TTSEngine {
     private var engineState: EngineState = .stopped
     private var queuedVoiceID: String?
     private var queuedRate: Float = AVSpeechUtteranceDefaultSpeechRate
+    private var cachedAvailableVoices: [TTSVoice]?
 
     override init() {
         super.init()
@@ -67,7 +67,8 @@ final class AVFoundationTTSEngine: NSObject, TTSEngine {
     }
 
     public var availableVoices: [TTSVoice] {
-        AVSpeechSynthesisVoice.speechVoices()
+        if let cachedAvailableVoices { return cachedAvailableVoices }
+        let voices = AVSpeechSynthesisVoice.speechVoices()
             .filter { voice in
                 if #available(macOS 14.0, *) {
                     if voice.voiceTraits.contains(.isNoveltyVoice) || voice.voiceTraits.contains(.isPersonalVoice) {
@@ -89,12 +90,15 @@ final class AVFoundationTTSEngine: NSObject, TTSEngine {
                 if v1.quality != v2.quality { return v1.quality > v2.quality }
                 return v1.name.localizedCaseInsensitiveCompare(v2.name) == .orderedAscending
             }
+        cachedAvailableVoices = voices
+        return voices
     }
 
     public var preferredVoiceIdentifier: String? {
+        let voices = availableVoices
         let code = Locale.current.language.languageCode?.identifier ?? "en"
-        let matching = availableVoices.filter { $0.language.lowercased().starts(with: code.lowercased()) }
-        return matching.first?.id ?? availableVoices.first?.id
+        let matching = voices.filter { $0.language.lowercased().starts(with: code.lowercased()) }
+        return matching.first?.id ?? voices.first?.id
     }
 
     private static func mapQuality(_ quality: AVSpeechSynthesisVoiceQuality) -> TTSVoiceQuality {
@@ -177,7 +181,7 @@ final class AVFoundationTTSEngine: NSObject, TTSEngine {
         case let .didStart(task) where current == task:
             synthesizer.stopSpeaking(at: .immediate)
         case let .didFinish(task) where current == task:
-            if let next = queued, !next.isCancelled {
+            if let next = queued {
                 engineState = .starting(next)
                 startSynthesizer(with: next, voiceID: queuedVoiceID, rate: queuedRate)
             } else {
@@ -208,20 +212,26 @@ final class AVFoundationTTSEngine: NSObject, TTSEngine {
 
 // MARK: - AVSpeechSynthesizerDelegate
 
-extension AVFoundationTTSEngine: @preconcurrency AVSpeechSynthesizerDelegate {
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
+extension AVFoundationTTSEngine: AVSpeechSynthesizerDelegate {
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
         guard let task = (utterance as? TaskUtterance)?.task else { return }
-        onEngineEvent(.didStart(task))
+        Task { @MainActor [weak self] in
+            self?.onEngineEvent(.didStart(task))
+        }
     }
 
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         guard let task = (utterance as? TaskUtterance)?.task else { return }
-        onEngineEvent(.didFinish(task))
+        Task { @MainActor [weak self] in
+            self?.onEngineEvent(.didFinish(task))
+        }
     }
 
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
         guard let task = (utterance as? TaskUtterance)?.task else { return }
-        onEngineEvent(.didFinish(task))
+        Task { @MainActor [weak self] in
+            self?.onEngineEvent(.didFinish(task))
+        }
     }
 
     nonisolated static func stringRange(for characterRange: NSRange, in text: String) -> Range<String.Index>? {
@@ -230,18 +240,19 @@ extension AVFoundationTTSEngine: @preconcurrency AVSpeechSynthesizerDelegate {
         return Range(characterRange, in: text)
     }
 
-    func speechSynthesizer(
+    nonisolated func speechSynthesizer(
         _ synthesizer: AVSpeechSynthesizer,
         willSpeakRangeOfSpeechString characterRange: NSRange,
         utterance: AVSpeechUtterance
     ) {
-        guard
-            case .playing(let current) = engineState,
-            let task = (utterance as? TaskUtterance)?.task,
-            current == task,
-            let range = Self.stringRange(for: characterRange, in: task.text)
-        else { return }
-
-        delegate?.ttsEngine(self, willSpeakWordRange: range, in: task.text)
+        guard let task = (utterance as? TaskUtterance)?.task else { return }
+        Task { @MainActor [weak self] in
+            guard let self,
+                  case .playing(let current) = self.engineState,
+                  current == task,
+                  let range = Self.stringRange(for: characterRange, in: task.text)
+            else { return }
+            self.delegate?.ttsEngine(self, willSpeakWordRange: range, in: task.text)
+        }
     }
 }

@@ -9,9 +9,7 @@ final class ShortcutsSettingsViewController: NSViewController, SettingsPaneSizin
 
     private var conflictLabel: NSTextField!
     private var recorders: [RebindableAction: RecorderButton] = [:]
-    private weak var spacebarCheckbox: NSButton?
 
-    // swiftlint:disable:next function_body_length
     override func loadView() {
         let root = NSView(frame: NSRect(origin: .zero, size: SettingsPaneMetrics.size))
 
@@ -44,24 +42,6 @@ final class ShortcutsSettingsViewController: NSViewController, SettingsPaneSizin
             stack.bottomAnchor.constraint(equalTo: documentView.bottomAnchor, constant: -16),
             documentView.widthAnchor.constraint(equalTo: scrollView.widthAnchor, constant: -16),
         ])
-
-        let spacebarCheckbox = NSButton(
-            checkboxWithTitle: "Use Spacebar to advance pages",
-            target: self,
-            action: #selector(toggleSpacebarAdvancesPage(_:))
-        )
-        spacebarCheckbox.state = SettingsManager.shared.spacebarAdvancesPage ? .on : .off
-        stack.addArrangedSubview(spacebarCheckbox)
-        self.spacebarCheckbox = spacebarCheckbox
-
-        let spacebarHint = NSTextField(
-            wrappingLabelWithString:
-                "Space advances pages forward and Shift+Space turns backward in both scroll and paginated modes."
-        )
-        spacebarHint.font = NSFont.systemFont(ofSize: 11)
-        spacebarHint.textColor = .secondaryLabelColor
-        stack.addArrangedSubview(spacebarHint)
-        stack.setCustomSpacing(16, after: spacebarHint)
 
         let shortcutsHeader = NSTextField(labelWithString: "Keyboard Shortcuts")
         shortcutsHeader.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
@@ -100,8 +80,15 @@ final class ShortcutsSettingsViewController: NSViewController, SettingsPaneSizin
         reloadBindings()
     }
 
-    @objc private func toggleSpacebarAdvancesPage(_ sender: NSButton) {
-        SettingsManager.shared.spacebarAdvancesPage = sender.state == .on
+    override func viewWillDisappear() {
+        super.viewWillDisappear()
+        cancelAllRecordings()
+    }
+
+    private func cancelAllRecordings(except active: RecorderButton? = nil) {
+        for recorder in recorders.values where recorder !== active {
+            recorder.cancelRecording()
+        }
     }
 
     /// Refreshes every row's recorder title from SettingsManager. Needed
@@ -110,7 +97,6 @@ final class ShortcutsSettingsViewController: NSViewController, SettingsPaneSizin
     /// recreating it -- so a change made elsewhere (General's "Reset All to
     /// Defaults") needs an explicit nudge, not just a re-visit of this tab.
     @objc private func reloadBindings() {
-        spacebarCheckbox?.state = SettingsManager.shared.spacebarAdvancesPage ? .on : .off
         let bindings = SettingsManager.shared.keyBindings
         for (action, recorder) in recorders {
             recorder.updateTitle(binding: bindings[action])
@@ -130,8 +116,14 @@ final class ShortcutsSettingsViewController: NSViewController, SettingsPaneSizin
         let recorder = RecorderButton()
         recorder.widthAnchor.constraint(equalToConstant: 130).isActive = true
         recorder.updateTitle(binding: SettingsManager.shared.keyBindings[action])
+        recorder.onWillStartRecording = { [weak self] active in
+            self?.cancelAllRecordings(except: active)
+        }
         recorder.onRecord = { [weak self] newBinding in
             self?.attemptRebind(action: action, to: newBinding, recorder: recorder)
+        }
+        recorder.onCancel = { [weak self] in
+            self?.recorders[action]?.updateTitle(binding: SettingsManager.shared.keyBindings[action])
         }
         recorders[action] = recorder
 
@@ -192,7 +184,9 @@ final class ShortcutsSettingsViewController: NSViewController, SettingsPaneSizin
 // directly in an NSStackView row (Patch 0009) instead of a SwiftUI Form row.
 
 final class RecorderButton: NSButton {
+    var onWillStartRecording: ((RecorderButton) -> Void)?
     var onRecord: ((KeyBinding) -> Void)?
+    var onCancel: (() -> Void)?
     private var monitor: Any?
     private var isRecording = false
 
@@ -215,12 +209,28 @@ final class RecorderButton: NSButton {
         title = binding?.displayString ?? "Click to set"
     }
 
+    func cancelRecording() {
+        guard isRecording else { return }
+        isRecording = false
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+        onCancel?()
+    }
+
     @objc private func startRecording() {
         guard !isRecording else { return }
+        onWillStartRecording?(self)
         isRecording = true
         title = "Recording…"
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
+            let hasShortcutModifiers = !event.modifierFlags.isDisjoint(with: [.command, .control, .option])
+            if event.keyCode == 53 && !hasShortcutModifiers {
+                self.cancelRecording()
+                return nil
+            }
             self.stopRecording(with: event)
             return nil
         }
@@ -233,7 +243,7 @@ final class RecorderButton: NSButton {
             self.monitor = nil
         }
         guard let character = event.charactersIgnoringModifiers?.lowercased(), !character.isEmpty else {
-            title = "Click to set"
+            onCancel?()
             return
         }
         let binding = KeyBinding(key: character, modifiers: event.modifierFlags)
