@@ -128,7 +128,7 @@ specific and wins, so centered verse and titles survive. Verify in a rendered fi
 relying on it. Owned properties that must win (font family, color) use `!important` and `revert`
 on descendants.
 
-Two document models coexist under `FlowSurfaceController` (amended R20, R21): in `ChapterDocumentStrategy` (One Chapter at a Time scroll and Paged columns), each chapter is its own document served through `ServedChapter`, so book stylesheets stay intact (`harvestStyles = false`). In `MergedDocumentStrategy` (Dynamic and Full Book continuous scroll), chapters share one document as `<section class="hc-chapter hc-slot" data-resource="{N}">`, so L2 harvests a whitelist of simple rules (`harvestStyles = true`) and namespaces ids as `hc-r{N}-{id}`. Geometry is never harvested.
+Two document models coexist under `FlowSurfaceController` (amended R20, R21): in `ChapterDocumentStrategy` (One Chapter at a Time scroll and Paged columns), each chapter is its own document served through `ServedChapter`, and in `MergedDocumentStrategy` (Dynamic and Full Book continuous scroll), chapters share one document as `<section class="hc-chapter hc-slot" data-resource="{N}">` with ids namespaced as `hc-r{N}-{id}`. Both strategies run L2 style harvesting (`harvestStyles = true`) and strip raw `<style>` and stylesheet `<link>` elements so user font size, alignment, and spacing overrides behave identically across Scroll and Paged modes. Geometry is never harvested.
 
 ### C5. Flowing surface
 

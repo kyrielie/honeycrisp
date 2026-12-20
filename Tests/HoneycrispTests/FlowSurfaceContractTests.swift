@@ -47,7 +47,7 @@ final class FlowSurfaceContractTests: XCTestCase {
                 mediaType: "application/xhtml+xml",
                 resource: 0,
                 root: harness.package.rootFolder,
-                options: ChapterTransformOptions(harvestStyles: cell == .mergedAll || cell == .mergedWindowed)
+                options: ChapterTransformOptions(harvestStyles: true)
             )
             let swiftText = chapterText.string
             let swiftOffset = try XCTUnwrap(swiftText.range(of: marker)).lowerBound.utf16Offset(in: swiftText)

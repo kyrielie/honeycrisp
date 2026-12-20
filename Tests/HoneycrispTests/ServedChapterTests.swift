@@ -8,6 +8,7 @@ final class ServedChapterTests: XCTestCase {
     private func prepared(
         _ source: String,
         fileURL: URL? = URL(fileURLWithPath: "/book/ch1.xhtml"),
+        rootFolder: URL? = nil,
         isFirstSpineItem: Bool = false,
         mediaType: String? = "application/xhtml+xml",
         language: String? = nil,
@@ -17,6 +18,7 @@ final class ServedChapterTests: XCTestCase {
         let data = ServedChapter.prepare(
             Data(source.utf8),
             fileURL: fileURL,
+            rootFolder: rootFolder,
             isFirstSpineItem: isFirstSpineItem,
             mediaType: mediaType,
             language: language,
@@ -137,5 +139,35 @@ final class ServedChapterTests: XCTestCase {
             XCTAssertTrue(output.contains(ServedChapter.readerStylesheetPath), hostile)
             XCTAssertFalse(output.contains("honeycrisp-user"), hostile)
         }
+    }
+
+    func testHarvestStylesInlinesAllowedRulesAndStripsHeadStylesheets() {
+        let source = """
+            <html \(xhtmlNamespace)>
+            <head>
+                <link rel="stylesheet" href="book.css"/>
+                <style>
+                    .it { font-style: italic; font-size: small; }
+                    .center { text-align: center; margin: 0; }
+                    .bodyp { text-align: left; font-size: small; }
+                </style>
+            </head>
+            <body>
+                <p class="bodyp"><span class="it">Hello</span></p>
+                <p class="center">Title</p>
+            </body>
+            </html>
+            """
+        let output = prepared(
+            source,
+            language: "en",
+            options: ChapterTransformOptions(harvestStyles: true)
+        )
+        XCTAssertFalse(output.contains("book.css"), "external stylesheet link must be stripped when harvesting")
+        XCTAssertFalse(output.contains("font-size: small"), "unwhitelisted font-size must be dropped")
+        XCTAssertFalse(output.contains("text-align: left"), "left alignment must be dropped")
+        XCTAssertTrue(output.contains("font-style: italic;"), "whitelisted italic must be inlined")
+        XCTAssertTrue(output.contains("text-align: center;"), "whitelisted center alignment must be inlined")
+        XCTAssertTrue(output.contains(ServedChapter.readerStylesheetPath))
     }
 }

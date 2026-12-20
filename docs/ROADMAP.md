@@ -33,7 +33,7 @@ Read from the code at 9dd9e37 on 2026-10-30. "Verified" means read in the named 
 | Chrome (M8) | unbuilt | no toolbar subtitle, no combined Aa popover, no theme preview toggle; the toolbar has separate font-size and theme-popover items |
 | Liquid Glass (M10) | unbuilt | no macOS 26 code; the only `#available` gates are macOS 13.3 and 14 |
 | Window state restoration | unbuilt | `ReaderWindowController.setupWindow` sets `isRestorable = false` |
-| Parked (R15) | not started | source-style preface, series navigation, Quick Look, Sparkle, notarization; no `.nnwtheme` skin code exists in `main` |
+| Parked (R15) | not started | source-style preface, series navigation, Sparkle, notarization; no `.nnwtheme` skin code exists in `main` |
 
 Durable storage, DRM detection limited to real markers, `ReaderCSSSanitizer` and the `ReaderContrast` palette are carried
 over from earlier milestones and unchanged.
@@ -80,7 +80,7 @@ Resolved here as recommendations; reverse any by editing this table and the affe
 | R12 | History retains more entries than it displays (start at 300, measure `UserDefaults` size first); path normalization like bookmarks. Closes old D18 and D19. | The cap of 100 silently drops saved positions. |
 | R13 | Navigation history (Back and Forward): yes, as a pure type plus Go-menu items and rebindable shortcuts; toolbar button optional. Closes old D10. | Cheap, testable, high value for footnotes. |
 | R14 | Speech highlighting: yes, ON by default, toggleable (`readerSpeechHighlight`). Sentence tint plus an optional word emphasis (`readerSpeechHighlightWord`, default on). Built on the flow surface in scroll and paged modes; the chapter host has no speech and stays frozen. Closes old D11. | The sentence layer does not depend on the word callback, which not every voice delivers (Unverified); offsets come from the C2-parity text map. Default on is an owner decision recorded in the speech handoff plans; the code defaults already match. Recorded here in the 2026-10-30 review: confirm. |
-| R15 | Parked: Series folders and series navigation (old D16), Quick Look (old W8), Sparkle, notarization. Unparked (2026-12-09): optional AO3 styled preface card with layout order options (`ao3Web`, `titleFirst`, `ao3EPUB`), ported from Ambrosia. | R1 makes the preface mostly unnecessary; the rest need a Developer ID or add sandbox and library-like scope. Revisit on request. |
+| R15 | Parked: Series folders and series navigation (old D16), Sparkle, notarization. Unparked (2026-12-09): optional AO3 styled preface card with layout order options (`ao3Web`, `titleFirst`, `ao3EPUB`), ported from Ambrosia. Unparked (2026-12-14): Finder Quick Look extension (`HoneycrispQuickLook.appex`) for AO3 export formats excluding HTML (`.epub`, `.azw3`, `.mobi`; PDF stays system-handled), with ExtensionKit/System Settings toggleability for conflict resolution. | R1 makes the preface mostly unnecessary; the rest need a Developer ID or add sandbox and library-like scope. Revisit on request. |
 | R16 | Deployment floor stays macOS 13 for now. Liquid Glass is a later chrome milestone (M10) behind `#available`, written only when it can be tested on macOS 26. Rede is the model. | The reviewer's machine is on macOS 15, so macOS 26 code cannot be tested yet. |
 | R17 | ZIP entry-count and size limits: skip. DRM rule and search-hit contrast: already implemented. Closes old D17, D20, D5. | Containment is handled by ZIPFoundation; the rest is done. |
 | R18 | Platform chrome work (M8) is independent of the reader pipeline (M3 to M6) and may run in parallel. | No shared files except `ReaderViewController`; coordinate there. |
@@ -479,7 +479,7 @@ settings and chrome, not the pipeline, so they can fill gaps.
 ## 5. Not planned
 
 Library view, cross-book search, quote sharing, translation, cloud or AI voices, sync, export,
-statistics, per-book reading mode, PDF reflow, Quick Look, Sparkle and notarization, series
+statistics, per-book reading mode, PDF reflow, Sparkle and notarization, series
 navigation, source-style preface, hand-written MOBI reader, Readium, foliate-js, MuPDF, EPUBKit,
 Kanna, AEXML, Fuzi, SWCompression. Reasons are in section 2 and in the references surveyed; each can
 be reopened by editing this file.

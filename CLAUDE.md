@@ -89,7 +89,7 @@ Read `INDEX.md` first to locate code; it maps files, sections, and common tasks.
 Library view, cross-book search, quote sharing, translation, cloud or AI voices, sync, export,
 statistics, per-window or per-book reading mode, PDF reflow. Publisher CSS is no longer a non-goal
 (roadmap R1; the flow surface harvests a whitelist instead of loading it, R21). Parked (do not start without a decision): source-style preface, series navigation,
-Quick Look, Sparkle and notarization.
+Sparkle and notarization.
 
 ## Before adding a feature
 Answer in the PR: which principle it serves, which layer owns it, which contract it touches, its test,

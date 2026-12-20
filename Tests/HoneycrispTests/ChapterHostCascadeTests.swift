@@ -145,16 +145,40 @@ final class ChapterHostCascadeTests: XCTestCase {
         XCTAssertEqual(boxed, "content-box", "an unlayered book rule beats the reset layer")
     }
 
+    func testHarvestedModeOverridesBookAlignmentAndFontSizeWhileKeepingCenterAndItalic() async throws {
+        var cosmetics = ReaderCosmeticSettings.chapterHostFixture
+        cosmetics.textAlignment = .justify
+        let webView = try await loadChapter(cosmetics: cosmetics, harvestStyles: true)
+        let verseAlign = try await computed(webView, "verse", "text-align")
+        let plainAlign = try await computed(webView, "plain", "text-align")
+        let italicStyle = try await computed(webView, "it", "font-style")
+        XCTAssertEqual(verseAlign, "center")
+        XCTAssertEqual(plainAlign, "justify")
+        XCTAssertEqual(italicStyle, "italic")
+    }
+
     // MARK: Harness
 
     private func loadChapter(
         cosmetics: ReaderCosmeticSettings = .chapterHostFixture,
-        removeParagraphIndents: Bool = false
+        removeParagraphIndents: Bool = false,
+        harvestStyles: Bool = false
     ) async throws -> WKWebView {
         handler = EPUBResourceSchemeHandler(rootFolder: root)
         handler.appResources[ServedChapter.readerStylesheetPath] = Data(ReaderCSS.stylesheet.utf8)
         let userCSS = ReaderCSS.userBlock(cosmetics, removeParagraphIndents: removeParagraphIndents)
-        handler.transform = { data, _ in ServedChapter.prepare(data, language: "en", userCSS: userCSS) }
+        handler.transform = { [root] data, fileURL in
+            ServedChapter.prepare(
+                data,
+                fileURL: fileURL,
+                rootFolder: root,
+                isFirstSpineItem: false,
+                mediaType: "application/xhtml+xml",
+                language: "en",
+                options: ChapterTransformOptions(harvestStyles: harvestStyles),
+                userCSS: userCSS
+            )
+        }
 
         let configuration = WKWebViewConfiguration()
         configuration.setURLSchemeHandler(handler, forURLScheme: EPUBResourceSchemeHandler.scheme)

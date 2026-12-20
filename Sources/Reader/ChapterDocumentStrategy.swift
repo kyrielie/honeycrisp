@@ -2,8 +2,8 @@ import Foundation
 import WebKit
 
 /// Strategy for Mode 3 (One Chapter at a Time scroll) and Paged mode (columns).
-/// Serves one isolated chapter document at a time via `ServedChapter.prepare` with publisher
-/// stylesheets intact (`harvestStyles = false`), neighbor pre-warming, and `LayoutSettleGuard`.
+/// Serves one isolated chapter document at a time via `ServedChapter.prepare` with harvested
+/// publisher styles (`harvestStyles = true`), neighbor pre-warming, and `LayoutSettleGuard`.
 enum ChapterDocumentStrategy {
     struct BootstrapConfig: Equatable {
         let resource: Int
@@ -34,7 +34,7 @@ enum ChapterDocumentStrategy {
             let normalized = fileURL.resolvingSymlinksInPath().standardizedFileURL
             if let cached = context.cache.get(normalized) { return cached }
             let prepared = ServedChapter.prepare(
-                raw, fileURL: fileURL, isFirstSpineItem: firstURL == normalized,
+                raw, fileURL: fileURL, rootFolder: context.package.rootFolder, isFirstSpineItem: firstURL == normalized,
                 mediaType: context.mediaTypes[normalized], language: context.package.language,
                 options: context.options, userCSS: context.userCSS)
             context.cache.set(prepared, for: normalized)
@@ -54,7 +54,7 @@ enum ChapterDocumentStrategy {
                 if context.cache.get(normalized) != nil { continue }
                 guard let raw = try? Data(contentsOf: fileURL) else { continue }
                 let prepared = ServedChapter.prepare(
-                    raw, fileURL: fileURL, isFirstSpineItem: firstURL == normalized,
+                    raw, fileURL: fileURL, rootFolder: context.package.rootFolder, isFirstSpineItem: firstURL == normalized,
                     mediaType: context.mediaTypes[normalized], language: language,
                     options: context.options, userCSS: context.userCSS)
                 context.cache.set(prepared, for: normalized)

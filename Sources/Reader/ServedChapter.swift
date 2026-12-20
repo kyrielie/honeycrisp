@@ -4,9 +4,10 @@ import SwiftSoup
 /// Prepares chapter markup served by `EPUBResourceSchemeHandler` (roadmap M3/M6, contracts C2, C4, C5, C6).
 ///
 /// Decodes bytes with `ChapterDecoder`, parses with `ChapterMarkup`, strips active content across the
-/// full document (both `<head>` and `<body>`), applies L2 `ChapterTransforms` while keeping publisher
-/// stylesheets intact, injects the host stylesheet link and inline user style block at the end of `<head>`,
-/// sets `lang` on `<html>` when absent, and serializes as HTML5 (`prettyPrint(false)`).
+/// full document (both `<head>` and `<body>`), applies L2 `ChapterTransforms`, harvests simple publisher
+/// CSS rules when `options.harvestStyles` is enabled (removing raw `<style>` and stylesheet `<link>`
+/// elements so unharvested rules do not leak), injects the host stylesheet link and inline user style
+/// block at the end of `<head>`, sets `lang` on `<html>` when absent, and serializes as HTML5 (`prettyPrint(false)`).
 enum ServedChapter {
     /// App resource key (see `EPUBResourceSchemeHandler.appResources`) holding the host stylesheet.
     static let readerStylesheetPath = "__app/reader.css"
@@ -24,10 +25,11 @@ enum ServedChapter {
         prepare(
             data,
             fileURL: nil,
+            rootFolder: nil,
             isFirstSpineItem: false,
             mediaType: nil,
             language: language,
-            options: ChapterTransformOptions(harvestStyles: false),
+            options: ChapterTransformOptions(harvestStyles: true),
             userCSS: userCSS
         )
     }
@@ -36,10 +38,11 @@ enum ServedChapter {
     static func prepare(
         _ data: Data,
         fileURL: URL?,
+        rootFolder: URL? = nil,
         isFirstSpineItem: Bool,
         mediaType: String?,
         language: String?,
-        options: ChapterTransformOptions = ChapterTransformOptions(harvestStyles: false),
+        options: ChapterTransformOptions = ChapterTransformOptions(harvestStyles: true),
         userCSS: String? = nil
     ) -> Data {
         let decoded = ChapterDecoder.decode(data).text
@@ -60,14 +63,15 @@ enum ServedChapter {
         do {
             try ChapterMarkup.removeActiveContent(in: document)
 
-            var hostOptions = options
-            hostOptions.harvestStyles = false
             if let body = try document.select("body").first() {
                 try ChapterTransforms.apply(
-                    options: hostOptions,
+                    options: options,
                     hidePrefaceHeading: isFirstSpineItem,
                     to: body
                 )
+                if options.harvestStyles {
+                    try applyHarvestedStyles(in: document, body: body, fileURL: fileURL, rootFolder: rootFolder)
+                }
             }
 
             if let htmlEl = try document.select("html").first() {
@@ -93,6 +97,21 @@ enum ServedChapter {
             return Data(output.utf8)
         } catch {
             return data
+        }
+    }
+
+    private static func applyHarvestedStyles(
+        in document: Document,
+        body: Element,
+        fileURL: URL?,
+        rootFolder: URL?
+    ) throws {
+        try ChapterStyles.apply(to: document, body: body, chapterURL: fileURL, rootFolder: rootFolder)
+        if let headEl = try document.select("head").first() {
+            try ChapterStyles.removeStyleElements(in: headEl)
+            for link in try headEl.select("link[rel*='stylesheet'], link[rel*='StyleSheet']") {
+                try link.remove()
+            }
         }
     }
 
